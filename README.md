@@ -22,6 +22,7 @@ irm https://raw.githubusercontent.com/Real-Fruit-Snacks/port-sync/main/install.p
 - [Proton VPN & qBittorrent Setup Guide](docs/setup-guide.md)
 - [Usage, `sync.log`, Settings & Known Issues](docs/USAGE.md)
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+- [Issues](https://github.com/Real-Fruit-Snacks/port-sync/issues): questions and bug reports
 
 ## License
 
