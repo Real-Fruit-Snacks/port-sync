@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>port-sync — Keeps qBittorrent's port synced to Proton VPN</title>
-<meta name="description" content="Proton VPN hands out a new forwarded port on most reconnects. port-sync reads it from the Proton log on Windows every 15 seconds and sets it as qBittorrent's listening port. One install line, no admin rights needed.">
+<meta name="description" content="Keeps qBittorrent's port synced to Proton VPN. A Windows tray app that sets qBittorrent's listening port to Proton's forwarded port, no admin needed.">
 <link rel="canonical" href="https://real-fruit-snacks.github.io/port-sync/">
-<meta property="og:title" content="port-sync">
+<meta property="og:title" content="port-sync — Keeps qBittorrent's port synced to Proton VPN">
 <meta property="og:description" content="Keeps qBittorrent's port synced to Proton VPN">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://real-fruit-snacks.github.io/port-sync/">
@@ -41,6 +41,32 @@
 <link rel="stylesheet" href="rfs.css">
 <link rel="stylesheet" href="rfs-components.css">
 <link rel="stylesheet" href="styles.css">
+<!-- rfs:jsonld -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "port-sync",
+  "description": "Keeps qBittorrent's port synced to Proton VPN",
+  "url": "https://real-fruit-snacks.github.io/port-sync/",
+  "sameAs": "https://github.com/Real-Fruit-Snacks/port-sync",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "Real-Fruit-Snacks",
+    "url": "https://github.com/Real-Fruit-Snacks"
+  }
+}
+</script>
+<!-- /rfs:jsonld -->
 </head>
 <body class="rfs-shell">
 <a class="rfs-skip" href="#install">Skip to install line</a>

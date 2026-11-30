@@ -2,7 +2,7 @@
 name = "port-sync"
 version = "3.0.2"
 authors = ["Real-Fruit-Snacks"]
-description = "Keeps qBittorrent's listening port synced to the port Proton VPN forwards"
+description = "Keeps qBittorrent's port synced to Proton VPN"
 license = "MIT"
 repository = "https://github.com/Real-Fruit-Snacks/port-sync"
 edition = "2021"
