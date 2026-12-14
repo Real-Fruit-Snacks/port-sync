@@ -1,12 +1,12 @@
 [package]
 name = "port-sync"
-version = "3.0.2"
+version = "3.1.0"
 authors = ["Real-Fruit-Snacks"]
-description = "Keeps qBittorrent's port synced to Proton VPN"
+description = "Sync qBittorrent’s listening port with Proton VPN"
 license = "MIT"
 repository = "https://github.com/Real-Fruit-Snacks/port-sync"
 edition = "2021"
-include = ["src/**", "build.rs", "assets/**", "LICENSE", "README.md"]
+include = ["src/**", "build.rs", "assets/**", "docs/assets/afterglow-*-static.png", "docs/fonts/OFL.txt", "LICENSE", "README.md"]
 
 # Its own workspace: cargo never looks for one in a folder above.
 [workspace]
@@ -34,6 +34,12 @@ native-tls = "0.2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",

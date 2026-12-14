@@ -1,10 +1,9 @@
 name: release
 
-# A vX.Y.Z tag: check the changelog, run CI and the offline checks, then publish the release
-# with notes from CHANGELOG.md, port-sync.exe, the offline zip, the dev kit and SHA256SUMS.txt.
+# Build a candidate from the selected commit. Publication and tagging are
+# separate maintainer actions after CI and these offline checks have passed.
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,40 +13,35 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - name: CHANGELOG.md has this version, and so does Cargo.toml
+      - name: Verify the release notes against Cargo.toml
         shell: pwsh
-        run: ./tools/release-notes.ps1 -Version ($env:GITHUB_REF_NAME.TrimStart('v'))
-
-  ci:
-    needs: changelog
-    uses: ./.github/workflows/ci.yml
+        run: |
+          $version = (Get-Content Cargo.toml | Select-String '^version = "([^"]+)"').Matches.Groups[1].Value
+          ./tools/release-notes.ps1 -Version $version
 
   offline:
     needs: changelog
     uses: ./.github/workflows/offline.yml
 
-  publish:
-    needs: [ci, offline]
+  package:
+    needs: offline
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
           name: downloads
           path: dist
-      - name: SHA256SUMS.txt
+      - name: Verify and list the release files
         working-directory: dist
         run: |
+          test -f port-sync.exe
+          test -f port-sync-*-offline.zip
+          test -f port-sync-*-dev-windows-x64.zip
           sha256sum -- port-sync.exe *.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-      - name: Notes from CHANGELOG.md
-        shell: pwsh
-        run: |
-          ./tools/release-notes.ps1 -Version ($env:GITHUB_REF_NAME.TrimStart('v')) -Out notes.md
-          Get-Content notes.md
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag --latest
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: port-sync-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

@@ -1,7 +1,7 @@
 # The versions CI and the dev kit use, in one place so they can't drift. Read by
 # .github/workflows/ci.yml and offline.yml, tools/lint.ps1, tools/test.ps1,
 # tools/third-party-licences.ps1, tools/build-dev-kit.ps1 and the kit's offline\setup.ps1.
-# The panel's Python packages are pinned in docs/art/requirements.txt, the Rust crates in
+# The desktop fonts' Python packages are pinned in docs/art/requirements.txt, the Rust crates in
 # Cargo.lock.
 @{
     # The toolchain that builds port-sync.exe (x86_64-pc-windows-msvc).
@@ -17,7 +17,7 @@
         @{ Name = 'PSScriptAnalyzer'; Version = '1.25.0' }
     )
 
-    # CPython for docs/art/make-panel.py: CI's art job, and the wheels in the dev kit.
+    # CPython for docs/art/build-fonts.py: CI's art job, and the wheels in the dev kit.
     Python = '3.13.17'
 
     # For the tests against a real Web UI. CI installs Ubuntu 24.04's package, on Linux only,

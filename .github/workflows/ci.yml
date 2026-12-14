@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: ['**']   # tags run this through release.yml
+    branches: ['**']
   pull_request:
   workflow_call:
 
@@ -112,7 +112,7 @@ jobs:
         run: cargo test --locked
 
   art:
-    # The README panel is generated; fail if docs/assets/panel-*.svg no longer match docs/art/make-panel.py.
+    # Check the exact files loaded by the Windows status window.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -123,8 +123,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ steps.pins.outputs.python }}
-      - name: Regenerate the panel
+      - name: Rebuild the desktop fonts
         run: |
           python -m pip install --quiet -r docs/art/requirements.txt
-          python docs/art/make-panel.py
-          git diff --exit-code -- docs/assets/panel-dark.svg docs/assets/panel-light.svg
+          python docs/art/build-fonts.py
+          git diff --exit-code -- assets/fonts

@@ -1,18 +1,18 @@
 name: Feature request
-description: Propose a concrete local-first capability or improvement
+description: Suggest a change to Port Sync on Windows
 labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
     attributes:
       label: Problem to solve
-      description: Describe the workflow gap and real inputs/outputs involved.
+      description: Which part of setup, syncing or the tray gets in your way?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: Proposed behavior
-      description: Concrete CLI flags, UI controls, or file format you have in mind.
+      description: Describe the action, expected result and any effect on existing settings.
     validations:
       required: true

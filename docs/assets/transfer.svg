@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="528" height="448" viewBox="0 0 528 448">
+<title>Two faceted arrows travel in opposite directions above an alpine lake</title>
+<defs>
+  <linearGradient id="ps-beacon" x2=".92" y2=".56">
+    <stop stop-color="#FFFCD9"/><stop offset=".34" stop-color="#FFD58B"/><stop offset=".75" stop-color="#FF923C"/><stop offset="1" stop-color="#F06E2B"/>
+  </linearGradient>
+  <linearGradient id="ps-ember" x2=".85" y2=".22">
+    <stop stop-color="#FFB567"/><stop offset=".56" stop-color="#F06E2B"/><stop offset="1" stop-color="#BB3C0F"/>
+  </linearGradient>
+  <linearGradient id="ps-glacier" x1="1" y1=".1" x2=".18" y2=".8">
+    <stop stop-color="#FFFFFF"/><stop offset=".44" stop-color="#B5E1FF"/><stop offset="1" stop-color="#68B2E8"/>
+  </linearGradient>
+  <linearGradient id="ps-deep" x1="1" y1=".42" x2=".04" y2=".8">
+    <stop stop-color="#87C9F7"/><stop offset=".49" stop-color="#3988BD"/><stop offset="1" stop-color="#1F547A"/>
+  </linearGradient>
+  <linearGradient id="ps-ice" x2="0" y2="1">
+    <stop stop-color="white"/><stop offset=".44" stop-color="#B7DCFA"/><stop offset="1" stop-color="#4B90BF"/>
+  </linearGradient>
+  <linearGradient id="ps-ring">
+    <stop stop-color="#385777"/><stop offset=".36" stop-color="#96DEF9"/><stop offset=".61" stop-color="#FFE4A8"/><stop offset="1" stop-color="#FF8E34"/>
+  </linearGradient>
+  <radialGradient id="ps-shadow">
+    <stop stop-color="#041327" stop-opacity=".95"/><stop offset="1" stop-color="#041327" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<g>
+  <ellipse cx="264" cy="367" rx="162" ry="27" fill="url(#ps-shadow)"/>
+  <g fill="none" stroke="url(#ps-ring)">
+    <ellipse cx="264" cy="368" rx="140" ry="18" stroke-width="1.8" opacity=".48"/>
+    <ellipse cx="264" cy="368" rx="100" ry="13" stroke-width="2" opacity=".78"/>
+    <ellipse cx="264" cy="368" rx="59" ry="7.5" stroke-width="2" opacity=".83"/>
+  </g>
+  <g transform="translate(26.4 18) scale(.9)">
+  <g transform="translate(0 -22)">
+  <path fill="#102740" d="M124 154 301 154 301 104 328 104 420 173 420 187 327 257 301 257 301 213 124 213Z"/>
+  <path fill="#983410" d="M300 223 322 232 414 163 420 173 420 182 325 253 301 253Z"/>
+  <path fill="#C24612" d="M124 189 303 189 303 209 124 209Z"/>
+  <path fill="url(#ps-beacon)" d="M124 137H301V94H323L415 163 323 232H301V190H124Z"/>
+  <path fill="url(#ps-ember)" d="M126 163H415L323 232H301V190H126Z"/>
+  <path fill="#FFDBA0" d="M301 94H323L415 163 400 163 317 104 301 104Z"/>
+  <path fill="#FFF5DC" d="M124 137H301L314 143H124Z"/>
+  <path fill="#FFE2A6" d="M301 95 315 105 315 162 301 137Z"/>
+  <path fill="#FF9D47" d="M301 190 315 163V221L301 232Z"/>
+  <path fill="#FF9042" d="M315 163H400L315 221Z" opacity=".32"/>
+  <path fill="#FFF7DD" d="M124 137H224L188 190H124Z"/>
+  <path fill="url(#ps-ice)" d="M124 163H206L188 190H124Z"/>
+  <path fill="#447DA9" d="M124 190H188L200 209H124Z"/>
+  <path fill="#6F2309" d="M301 232H323L326 253H301Z"/>
+  </g>
+  <path fill="#071C34" d="M110 275 201 205H226V248H405V325H226V363H202L110 294Z"/>
+  <path fill="#143453" d="M110 275 201 344H226V358H202L110 290Z"/>
+  <path fill="#28547C" d="M226 301H405V319H226Z"/>
+  <path fill="url(#ps-glacier)" d="M405 249H226V207H202L110 275 202 344H226V301H405Z"/>
+  <path fill="url(#ps-deep)" d="M405 275H110L202 344H226V301H405Z"/>
+  <path fill="#E4F7FF" d="M110 275 202 207H226L211 215H204L124 275Z"/>
+  <path fill="#77B4DB" d="M226 207 211 215V275L226 249Z"/>
+  <path fill="#E1F5FF" d="M226 249H405V255H215Z"/>
+  <path fill="#2B608C" d="M211 275 226 301V344L211 332Z"/>
+  <path fill="#74B8E8" d="M124 275 211 275 211 332Z" opacity=".32"/>
+  <path fill="#FFFFFF" d="M342 249H405V301H306Z"/>
+  <path fill="url(#ps-ice)" d="M324 275H405V301H306Z"/>
+  <path fill="#427BA2" d="M306 301H405V319H320Z"/>
+  <path transform="translate(0 -22)" fill="#FFF4C1" d="M382 123 385 136 398 138 385 140 382 154 380 140 366 138 380 136Z"/>
+  <path fill="#E3FAFF" d="M167 223 169 232 178 234 169 236 167 246 165 236 155 234 165 232Z"/>
+  </g>
+</g>
+</svg>

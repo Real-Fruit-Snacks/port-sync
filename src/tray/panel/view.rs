@@ -1,0 +1,103 @@
+//! A short, stable summary for the window and for screen readers. Paths and
+//! connection errors stay in the log, where there is room for the full message.
+
+use super::{sync, Look, Outcome, Status};
+
+#[derive(Clone)]
+pub(super) struct Summary {
+    pub state: Look,
+    pub title: &'static str,
+    pub hint: String,
+    pub cycle: String,
+    pub vpn: String,
+    pub client: String,
+    pub caption: &'static str,
+}
+
+impl Summary {
+    pub fn new(s: &Status) -> Self {
+        let state = super::super::look(&s.outcome);
+        let (title, hint) = match &s.outcome {
+            None => ("Starting", "Reading the VPN and checking for a forwarded port.".into()),
+            Some(Outcome::Updated { from, .. }) => {
+                ("Port updated", format!("qBittorrent switched from port {from} to the forwarded port."))
+            }
+            Some(Outcome::InSync { .. }) => ("In sync", "The listening port matches the port Proton VPN forwards.".into()),
+            Some(Outcome::Waiting(m)) if m == sync::NOT_REACHABLE => {
+                ("Web UI offline", "Open qBittorrent and check that its Web UI is enabled.".into())
+            }
+            Some(Outcome::Waiting(m)) if m == sync::NO_PORT => {
+                ("Waiting for a port", "Check port forwarding in Proton VPN and connect to a P2P server.".into())
+            }
+            Some(Outcome::Waiting(_)) => ("Waiting for VPN", "Connect Proton VPN. Port Sync will check again automatically.".into()),
+            Some(Outcome::Problem(m)) if m == sync::LOGIN_REJECTED => {
+                ("Login rejected", "Check the Web UI login. Port Sync waits up to 30 minutes before retrying.".into())
+            }
+            Some(Outcome::Problem(m)) if m.starts_with("password file missing") || m.starts_with("can't decrypt") => {
+                ("Password needed", "Run setup with your Windows account to save the Web UI password.".into())
+            }
+            Some(Outcome::Problem(_)) => ("Needs attention", "Open the log for details, then check your Web UI settings.".into()),
+        };
+        let cycle = if s.checked.is_empty() {
+            "First check in progress".into()
+        } else {
+            format!("Last cycle {}   /   Every {} s", s.checked, s.settings.interval_sec)
+        };
+        let vpn = s.proton.map(|p| p.to_string()).unwrap_or_else(|| "—".into());
+        let client = s.qbit.map(|p| p.to_string()).unwrap_or_else(|| "—".into());
+        let caption = if s.qbit.is_none() {
+            "No reading"
+        } else if state == Look::InSync {
+            "Listening port"
+        } else {
+            "Last known port"
+        };
+        Self { state, title, hint, cycle, vpn, client, caption }
+    }
+    pub fn spoken(&self) -> String {
+        let describe = |v: &str| if v == "—" { "unknown".to_string() } else { v.to_string() };
+        format!(
+            "{}. {} Proton VPN, forwarded port {}. qBittorrent, {} {}. {}.",
+            self.title,
+            self.hint,
+            describe(&self.vpn),
+            self.caption,
+            describe(&self.client),
+            self.cycle
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(o: Outcome) -> Summary {
+        Summary::new(&Status {
+            outcome: Some(o),
+            checked: "13:45:21".into(),
+            proton: None,
+            qbit: Some(46001),
+            settings: Default::default(),
+        })
+    }
+    #[test]
+    fn disconnected_ports_are_explicitly_historical() {
+        for message in ["adapter unavailable", sync::NO_PORT, sync::NOT_REACHABLE] {
+            let view = sample(Outcome::Waiting(message.into()));
+            assert_eq!(view.state, Look::Waiting);
+            assert!(view.spoken().contains("forwarded port unknown"));
+            assert_eq!(view.caption, "Last known port");
+        }
+    }
+    #[test]
+    fn no_raw_errors_in_the_summary() {
+        for message in [sync::LOGIN_REJECTED, "password file missing: example", "can't decrypt example", "other example"] {
+            let view = sample(Outcome::Problem(message.into()));
+            assert_eq!(view.state, Look::Problem);
+            assert!(!view.spoken().contains(message));
+        }
+        let fresh = sample(Outcome::Updated { from: 46000, to: 46001 });
+        assert_eq!(fresh.caption, "Listening port");
+        assert!(fresh.spoken().contains("46000"));
+    }
+}

@@ -3,7 +3,10 @@
 #include <winver.h>
 
 1 ICON "app.ico"
+2 ICON "waiting.ico"
+3 ICON "attention.ico"
 1 24 "app.manifest"
+4 10 "../docs/fonts/OFL.txt"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION PS_VERSION_COMMAS
@@ -18,13 +21,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "RFS"
-            VALUE "FileDescription", "port-sync"
+            VALUE "CompanyName", "Real-Fruit-Snacks"
+            VALUE "FileDescription", "Port Sync"
             VALUE "FileVersion", PS_VERSION_STR
             VALUE "InternalName", "port-sync"
             VALUE "LegalCopyright", "Copyright (c) 2026 Real-Fruit-Snacks. MIT License."
             VALUE "OriginalFilename", "port-sync.exe"
-            VALUE "ProductName", "port-sync"
+            VALUE "ProductName", "Port Sync"
             VALUE "ProductVersion", PS_VERSION_STR
         END
     END

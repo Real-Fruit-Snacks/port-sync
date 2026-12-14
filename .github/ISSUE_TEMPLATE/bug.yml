@@ -1,12 +1,12 @@
 name: Bug report
-description: Report a reproducible defect or platform issue
+description: Report a tray, sync or installation problem
 labels: ["bug"]
 body:
   - type: textarea
     id: summary
     attributes:
       label: What happened
-      description: Plain description of the input, command or action, and actual output.
+      description: Include the tray status or a short redacted log excerpt. Leave out passwords, IP addresses and personal paths.
     validations:
       required: true
   - type: textarea
@@ -21,14 +21,14 @@ body:
     attributes:
       label: Reproduction steps
       placeholder: |
-        1. Run `tool --version`
-        2. Run `tool ...`
+        1. Open Port Sync from the tray.
+        2. Choose Sync now and describe what changes.
     validations:
       required: true
   - type: input
     id: env
     attributes:
-      label: OS and version
-      placeholder: "Windows 11 24H2 / Rust 1.84 / tool v1.0.0"
+      label: Windows and app versions
+      placeholder: "Windows 11, Port Sync 3.1.0, Proton VPN and qBittorrent versions"
     validations:
       required: true

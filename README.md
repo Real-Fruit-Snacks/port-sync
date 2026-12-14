@@ -1,29 +1,44 @@
 # port-sync
 
-Keeps qBittorrent's port synced to Proton VPN
+Sync qBittorrent’s listening port with Proton VPN
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-dark.svg">
-  <img alt="Two meter readouts. Proton VPN's forwarded port changes from 48213 to 51037, qBittorrent's listening port turns pink and reads out of sync, then port-sync sets it and both read 51037, in sync" src="docs/assets/panel-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.svg">
+  <img src="docs/assets/cover-light.svg" width="100%" alt="Port Sync. Orange and steel arrows point in opposite directions above an alpine lake.">
 </picture>
 
+[Download for Windows](https://github.com/Real-Fruit-Snacks/port-sync/releases/download/v3.1.0/port-sync-3.1.0-offline.zip) · [Try a reconnect](https://real-fruit-snacks.github.io/port-sync/#how) · [All releases](https://github.com/Real-Fruit-Snacks/port-sync/releases)
+
+## Set up Port Sync
+
+Use Windows 10 or 11 x64, Proton VPN with port forwarding and qBittorrent with its local Web UI enabled.
+
+1. Follow the [setup guide](docs/setup-guide.md) to bind qBittorrent to the VPN adapter.
+2. Check the Windows ZIP against the release checksums and extract it.
+3. Open PowerShell in the extracted folder and run the installer.
+
 ```powershell
-irm https://raw.githubusercontent.com/Real-Fruit-Snacks/port-sync/main/install.ps1 | iex
+.\install.ps1
 ```
 
-- **Automatic port sync:** Reads Proton VPN's Windows log every 15 seconds and updates qBittorrent's listening port via the local Web UI API (disabling random port and UPnP).
-- **Tray app, no admin required:** Runs as your normal Windows account, starts at sign-in, and encrypts the Web UI password with Windows DPAPI.
-- **Offline ready:** Every [release](https://github.com/Real-Fruit-Snacks/port-sync/releases/latest) ships an offline zip (`port-sync-<version>-offline.zip`) with `port-sync.exe`, installer, and docs.
-- **Local-first:** Pure Rust binary talking only to `127.0.0.1` and local log files — zero telemetry.
+Use your usual Windows account. On the first run, enter the generated password in qBittorrent’s Web UI settings.
+
+## Check the connection
+
+- Click the tray icon to see both port numbers and the last check time.
+- Choose **Sync now** to check a reconnect or **Copy port** to copy the forwarded port.
+- Right-click the icon to change startup behavior or quit.
+- Close the status window to leave the app running in the tray.
+
+When Port Sync changes the port, it also turns off random ports and UPnP/NAT-PMP in qBittorrent.
+It uses a local connection by default and collects no telemetry.
 
 ## Documentation
 
-- [Project Page](https://real-fruit-snacks.github.io/port-sync/)
-- [Proton VPN & qBittorrent Setup Guide](docs/setup-guide.md)
-- [Usage, `sync.log`, Settings & Known Issues](docs/USAGE.md)
-- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-- [Issues](https://github.com/Real-Fruit-Snacks/port-sync/issues): questions and bug reports
+- [Windows setup and upgrades](docs/setup-guide.md)
+- [Settings, commands and troubleshooting](docs/USAGE.md)
+- [Release notes](CHANGELOG.md) · [Report an issue](https://github.com/Real-Fruit-Snacks/port-sync/issues) · [Security](SECURITY.md)
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Proton AG or the qBittorrent project.
+[MIT](LICENSE). Port Sync is independent of Proton AG and the qBittorrent project.
