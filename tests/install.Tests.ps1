@@ -165,9 +165,21 @@ Describe 'install.ps1' -Tag 'Windows' -Skip:(-not $isWindowsAdmin) {
         Get-TrayProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     }
 
+    It 'keeps settings and startup entries when removal is canceled' {
+        & $installer -Source $exe -NoPrompt -NoStart
+        $stamp = (Get-FileHash (Join-Path $dir 'qbit-pass.txt')).Hash
+        Mock Read-Host { '' }
+        $out = (& $zipInstaller -Uninstall 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $out | Should -Match 'Removal canceled'
+        (Get-FileHash (Join-Path $dir 'qbit-pass.txt')).Hash | Should -Be $stamp
+        (Test-Path -LiteralPath $target) | Should -BeTrue
+        Get-RunValue | Should -Not -BeNullOrEmpty
+    }
+
     It 'uninstalls, run from that folder too: tray stopped, Run entry, Start menu entry and both folders gone' {
         & $installer -Source $exe -NoPrompt
         Start-Sleep -Seconds 1
+        Mock Read-Host { 'REMOVE' }
         & $zipInstaller -Uninstall
         Get-TrayProcess | Should -HaveCount 0
         Get-RunValue | Should -BeNullOrEmpty

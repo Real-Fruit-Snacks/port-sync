@@ -2,7 +2,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\offline\setup.ps1 [-Python <python.exe>]
 # Needs no network. It checks the toolchains in offline\toolchains.psd1, points cargo at the
 # crates in offline\cargo\vendor, checks Pester and PSScriptAnalyzer load from
-# offline\powershell at the pinned versions in each PowerShell, puts the panel's wheels from
+# offline\powershell at the pinned versions in each PowerShell, puts the font wheels from
 # offline\python into .venv, then prints the commands for the checks.
 # Exits 1 and says what's missing if anything is. Windows PowerShell 5.1 or PowerShell 7.
 # The source is tools/dev-kit/setup.ps1; tools/build-dev-kit.ps1 copies it into the kit.
@@ -128,7 +128,7 @@ for (`$i = 0; `$i -lt `$p.Count; `$i += 2) {
     if (($env:PSModulePath -split ';') -notcontains $moduleRoot) { $env:PSModulePath = "$moduleRoot;$env:PSModulePath" }
 }
 
-# 4. Python for the panel: .venv, with the wheels from offline\python and nothing from an index
+# 4. Python for the desktop fonts: .venv, with the wheels from offline\python and nothing from an index
 $candidates = @()
 if ($Python) { $candidates += , @($Python) }
 else {
@@ -181,10 +181,10 @@ Write-Host '  cargo build --release --offline --locked'
 Write-Host '  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\lint.ps1'
 Write-Host '  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test.ps1'
 Write-Host '  pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\test.ps1'
-Write-Host '  .\.venv\Scripts\python.exe docs\art\make-panel.py'
+Write-Host '  .\.venv\Scripts\python.exe docs\art\build-fonts.py'
 Write-Host '  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-offline.ps1'
 Write-Host ''
-Say 'make-panel.py redraws docs\assets\panel-*.svg; unchanged files mean the panel matches the script.'
+Say 'build-fonts.py rebuilds assets\fonts from the local site fonts.'
 $version = (Select-String -LiteralPath (Join-Path $kit 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 Say "cargo build writes target\release\port-sync.exe; build-offline.ps1 puts it in dist\port-sync-$version-offline.zip."
 Say 'tests\install.Tests.ps1 runs only elevated and replaces %LOCALAPPDATA%\port-sync: on a PC where'

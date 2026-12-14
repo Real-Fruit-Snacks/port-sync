@@ -1,10 +1,11 @@
-## Summary
+## What changed
 
-- Plain summary of what changed and why.
+Describe the problem and what a Port Sync user will see.
 
 ## Verification
 
-- [ ] Tested locally on target OS/runtime (note OS & version below)
-- [ ] CLI honors `NO_COLOR`, non-TTY stdout, and exit codes `0` / `1` / `2` (if applicable)
-- [ ] Web UI uses `rfs.css` + `rfs-components.css`, below-header scrollbars, and zero native `alert()`/`confirm()`/`prompt()` (if applicable)
-- [ ] Updated README / `cover.toml` if commands or screenshots changed
+- [ ] Ran formatting, Clippy and the relevant tests. Listed the OS and versions.
+- [ ] Checked any affected tray states, keyboard navigation, themes and display scaling.
+- [ ] Kept installer and log compatibility or documented the migration.
+- [ ] Updated affected setup steps, downloads and examples.
+- [ ] Removed private data, credentials and unneeded generated files from the diff.

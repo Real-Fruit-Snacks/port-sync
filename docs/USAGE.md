@@ -1,76 +1,104 @@
-# port-sync Usage, Settings & Troubleshooting
+# Using Port Sync
 
-Complete installation details, `sync.log` reference, day-to-day commands, settings, tested environments, and known issues for `port-sync`. For step-by-step Proton VPN + qBittorrent tunnel binding, see [setup-guide.md](setup-guide.md).
+[Windows setup](setup-guide.md) · [Project page](https://real-fruit-snacks.github.io/port-sync/) · [Release notes](../CHANGELOG.md)
 
 ## Install & Upgrade
 
-Run the PowerShell installer in a normal window as the Windows account you torrent with. It generates a Web UI password, tells you where to paste it in qBittorrent, runs one test sync, and registers `port-sync` in the notification area and at sign-in — no admin rights needed.
+Run `.\install.ps1` from the extracted offline package as your usual Windows user. It installs the app under `%LOCALAPPDATA%\port-sync`. Running a newer installer replaces the app and keeps the settings and readable password file. If you are moving from the old scheduled task, Windows may ask for permission to remove that task.
 
-- **Offline PC:** Unzip `port-sync-<version>-offline.zip` from the [latest release](https://github.com/Real-Fruit-Snacks/port-sync/releases/latest) and run `powershell -ExecutionPolicy Bypass -File .\install.ps1` in that folder (it installs the bundled `port-sync.exe` without downloading anything; add `-Uninstall` to remove it).
-- **Upgrading from 2.x or `proton-qbit-port-sync` 1.x:** Run the same install line. It keeps your password file and settings, removes the old scheduled task (one UAC prompt for that only), and moves to `%LOCALAPPDATA%\port-sync`.
+## Day to day
 
-## What It Writes to `sync.log`
+Click the tray icon or launch Port Sync again to see the two ports. A dash means no reading is available. A value marked **Last known port** comes from an earlier check. A match describes the port settings. It does not test incoming connections or the route used by your traffic.
 
-`port-sync.exe --once`, run against a Web UI listening on 49160 while Proton's log said `Port pair 48213->48213`:
+| Tray icon | Meaning | Next step |
+| --- | --- | --- |
+| Two arrows | The ports matched at the last check | Copy the forwarded port or close the window |
+| Arrow and pause bars | Waiting for the adapter, a forwarded port or the Web UI | Check the message in the window |
+| Exclamation mark | A setting or request needs attention | Open the log for the full message |
+
+**Sync now** checks the current port without waiting for the next scheduled check. A rejected login still has a retry delay. **Copy port** becomes available when Proton VPN has a forwarded port. **Open Web UI** launches the configured address in your browser. **Edit settings** and **Open log** use Notepad.
+
+The status window starts in dark mode. The theme switch applies until you quit. Windows contrast themes take priority. Use Tab and Shift+Tab to move between actions, then Enter or Space to activate one. Escape or the close button hides the window. Right-click the icon for **Start at sign-in** or **Quit**.
+
+## What it writes to `sync.log`
+
+For example, a reconnect can change the port from 49160 to 48213.
 
 ```text
-2026-11-05 20:47:33 [port-sync] port-sync 3.0.0 watching C:\Users\you\AppData\Local\Proton\Proton VPN\Logs
-2026-11-05 20:47:33 [port-sync] listening port updated: 49160 -> 48213
+2026-12-14 14:32:08 [port-sync] listening port updated: 49160 -> 48213
 ```
 
-The same call sends qBittorrent `{"listen_port":48213,"random_port":false,"upnp":false}`, so it also turns off the random port and UPnP. A condition that repeats is logged once:
+On a mismatch, Port Sync requests the new `listen_port` with `random_port` and `upnp` set to `false`. It reads the port back before reporting success. A matching port requires no write.
 
-| Line | Means |
-|---|---|
-| `listening port already correct: 48213` | Checked; nothing to change |
-| `VPN adapter 'ProtonVPN' is not up - waiting` | The VPN isn't connected yet |
-| `no forwarded port in the Proton VPN log yet - waiting` | Port forwarding is off, or a Proton update changed the log line |
-| `qBittorrent Web UI not reachable (not running?) - will retry` | Start qBittorrent; the port lands within 60 s |
-| `Web UI login rejected (wrong password, or address banned) ...` | It stops for 30 minutes, or until the password file changes |
-| `can't decrypt ...\qbit-pass.txt ...` | The file opens only for the Windows account that made it; re-run the installer as that account |
+| Log text | What to check |
+| --- | --- |
+| `listening port already correct` | The ports match |
+| `VPN adapter … is not up` | Connect Proton VPN and confirm the configured adapter |
+| `no forwarded port in the Proton VPN log yet` | Check port forwarding and the log folder |
+| `qBittorrent Web UI not reachable` | Open qBittorrent and check its Web UI address |
+| `Web UI login rejected` | Check the username and password. Port Sync waits for the saved password file to change or 30 minutes to pass |
+| `failed to set port` | Compare the port reported by qBittorrent with Proton VPN and check for other tools changing it |
 
-## Day to Day
+Repeated waiting messages are suppressed. The app rotates the log to `sync.log.1` once the active file exceeds 1 MB. Remove usernames, paths and network details before sharing an excerpt.
+
+## Commands
+
+The Windows executable runs without a console. Piping to `Write-Output` lets PowerShell wait and display the result.
 
 ```powershell
-Get-Content "$env:LOCALAPPDATA\port-sync\sync.log" -Wait -Tail 20                  # watch it
-& "$env:LOCALAPPDATA\port-sync\port-sync.exe" --once | Write-Output           # one cycle: exit 0 in sync, 1 not
-& "$env:LOCALAPPDATA\port-sync\port-sync.exe" --quit | Write-Output           # stop; start it again from the Start menu
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Real-Fruit-Snacks/port-sync/main/install.ps1))) -Uninstall   # remove
+$app = "$env:LOCALAPPDATA\port-sync\port-sync.exe"
+& $app --version | Write-Output
+& $app --once | Write-Output
+Get-Content "$env:LOCALAPPDATA\port-sync\sync.log" -Wait -Tail 20
 ```
 
-Uninstalling removes the sign-in entry, the Start menu entry and `%LOCALAPPDATA%\port-sync`; qBittorrent keeps its last port. `port-sync.exe --version` prints the version. (`| Write-Output` makes PowerShell wait for `port-sync.exe` and show what it prints.)
+Press Ctrl+C to stop watching the log. A one-time sync exits with `0` for a match or successful update, `1` for waiting or failed, and `2` for invalid arguments. `--help` lists options. `--quit` stops the tray app without uninstalling it.
 
 ## Settings
 
-Defaults fit the setup guide: Web UI on `127.0.0.1:8080`, user `admin`, WireGuard adapter `ProtonVPN`.
+Use **Edit settings** and save `config.json`. The worker checks for changes on the next cycle. You only need the settings that differ from the defaults. Command-line options take precedence over the file.
 
 | Setting | Default | Purpose |
-|---|---|---|
-| `qbitUrl` | `http://127.0.0.1:8080` | qBittorrent Web UI address |
+| --- | --- | --- |
+| `qbitUrl` | `http://127.0.0.1:8080` | Local Web UI address |
 | `qbitUser` | `admin` | Web UI username |
-| `protonLogs` | `%LOCALAPPDATA%\Proton\Proton VPN\Logs` | Folder with `client-logs.txt` |
-| `adapter` | `ProtonVPN` | Adapter that must be up before syncing. `ProtonVPN TUN` for OpenVPN, `""` to skip the check |
-| `intervalSec` | `15` | How often to read the Proton log |
-| `recheckSec` | `60` | How often to re-read qBittorrent's port when Proton's hasn't changed |
-| `notifications` | `true` | Notifications for a new port and for problems |
+| `protonLogs` | `%LOCALAPPDATA%\Proton\Proton VPN\Logs` | Folder containing `client-logs.txt` |
+| `adapter` | `ProtonVPN` | Windows adapter to check before reading the log |
+| `intervalSec` | `15` | Seconds between VPN log checks |
+| `recheckSec` | `60` | Seconds between Web UI checks when the forwarded port stays the same |
+| `notifications` | `true` | Automatic notifications for changes and problems |
 
-To change one, use **Edit settings** in port-sync's menu (click its icon). It opens `%LOCALAPPDATA%\port-sync\config.json`, which can hold only the settings you change; port-sync picks them up within 15 seconds. OpenVPN as the example:
+For example, if Windows lists your VPN adapter as `ProtonVPN TUN`, set its exact name.
 
 ```json
-{ "adapter": "ProtonVPN TUN" }
+{
+  "adapter": "ProtonVPN TUN"
+}
 ```
 
-For `--once` they are options too; `port-sync.exe --help` lists them.
+Keep the password out of this JSON file. Setup stores it separately in `qbit-pass.txt` using Windows account encryption. Back up your settings before removing the app.
 
-## Tested On
+## Uninstall
 
-- Ubuntu 24.04 · qbittorrent-nox 4.6.3: the sync's tests, including against a real Web UI, with simulated Proton log lines
-- Windows Server 2022 (GitHub `windows-latest`): the sync's tests, and the installer under Windows PowerShell 5.1 and PowerShell 7 (in [CI](../.github/workflows/ci.yml))
-- *Not* tested: the Proton VPN app's real log on a real Windows 10/11 desktop, and qBittorrent 5.x. If you run either, an issue saying which versions worked or didn't is the most useful thing you can send.
+Run this from the extracted ZIP folder if you want to remove Port Sync, including its local settings, password file and logs.
 
-## Known Issues
+```powershell
+.\install.ps1 -Uninstall
+```
 
-- Proton doesn't document the `Port pair 54692->54692` log line. The path and wording come from two community tools that rely on it ([qbit-proton-port](https://github.com/EudesRobin/qbit-proton-port), [Auto-Port-Sync](https://github.com/Jaques-and-sons/ProtonVPN-qBittorrent-Auto-Port-Sync)). If an app update changes it, `sync.log` says `no forwarded port in the Proton VPN log yet` and nothing else breaks.
-- The password file is DPAPI-encrypted to the account that created it. Run the installer as the account you torrent with, not as a separate admin account.
-- qBittorrent has to be running to receive the port. A change made while it's closed lands within 60 s of opening it.
-- After a rejected login port-sync waits for the password file to change, or 30 minutes, before trying again, because qBittorrent bans an address after 5 failures in a row.
+Review the listed folders. Press Enter to cancel or type `REMOVE` to confirm. For an unattended uninstall, `-Uninstall -NoPrompt` skips confirmation and deletes the same data.
+
+Removal also clears the sign-in entry, Start menu shortcut and any old installation folder the installer recognizes. qBittorrent keeps its last port and Web UI settings.
+
+## Tested on
+
+Windows CI builds the tray app, checks its status window and tests the installer with Windows PowerShell 5.1 and PowerShell 7. Linux CI exercises the sync logic with a local qBittorrent Web UI. Tests use simulated Proton VPN logs. The offline developer kit uses a stand-in Web UI.
+
+## Known issues
+
+- Proton VPN’s `Port pair` log format can change. If the forwarded port stops appearing, check the app’s active port, log path and recent reconnects.
+- qBittorrent must be running to accept an update. Open it and select **Sync now** to check again.
+- The Windows password file belongs to the account that created it. Use the same Windows account when upgrading.
+- Simulated tests do not establish compatibility with every Proton VPN log version or every qBittorrent 5.x release.
+
+[Back to the overview](../README.md)

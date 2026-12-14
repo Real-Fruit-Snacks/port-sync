@@ -24,7 +24,13 @@ fn write_password(t: &TempDir, plain: &str) {
             plain,
             file.display()
         );
-        let ok = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &cmd]).status().unwrap();
+        // A PowerShell 7 host may export its own modules to Windows PowerShell
+        // 5.1. Let the child resolve its built-in security module itself.
+        let ok = Command::new("powershell.exe")
+            .env_remove("PSModulePath")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+            .status()
+            .unwrap();
         assert!(ok.success());
     } else {
         std::fs::write(file, plain).unwrap();
@@ -49,8 +55,10 @@ fn help_and_bad_arguments() {
     let (code, out, _) = run(&["--help"]);
     assert_eq!(code, 0);
     assert!(out.contains("--once"));
+    assert!(out.contains("status window"));
     let (code, _, err) = run(&["--bogus"]);
     assert_eq!(code, 2);
+    assert!(err.starts_with("[x] "));
     assert!(err.contains("unknown option: --bogus"), "{}", err);
 }
 
@@ -61,6 +69,7 @@ fn once_exits_1_with_nothing_to_sync() {
     let (code, out, _) = once(&t, "http://127.0.0.1:1");
     assert_eq!(code, 1);
     assert!(out.contains(&format!("[port-sync] port-sync {} watching {}", env!("CARGO_PKG_VERSION"), t.logs().display())), "{}", out);
+    assert!(out.contains("[i] Waiting"));
     assert!(out.contains("[port-sync] no forwarded port in the Proton VPN log yet - waiting"), "{}", out);
 }
 
@@ -72,6 +81,7 @@ fn once_syncs_and_exits_0() {
     std::fs::write(t.logs().join("client-logs.txt"), "Port pair 48213->48213\r\n").unwrap();
     let (code, out, err) = once(&t, &q.url);
     assert_eq!(code, 0, "{}{}", out, err);
+    assert!(out.contains("[ok] In sync on port 48213"));
     assert!(out.contains("[port-sync] listening port updated: 49160 -> 48213"), "{}", out);
     let log = std::fs::read_to_string(t.state().join("sync.log")).unwrap();
     assert_eq!(log.lines().count(), 2, "{}", log);
@@ -92,5 +102,6 @@ fn once_exits_1_when_the_login_is_rejected() {
     std::fs::write(t.logs().join("client-logs.txt"), "Port pair 48213->48213\r\n").unwrap();
     let (code, out, _) = once(&t, &q.url);
     assert_eq!(code, 1);
+    assert!(out.contains("[x] Sync failed"));
     assert!(out.contains("Web UI login rejected"), "{}", out);
 }

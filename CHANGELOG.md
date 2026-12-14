@@ -4,6 +4,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-14
+
+Click the Port Sync tray icon to see both ports, the last check time and what to do next. Right-click for the quick menu. The sync rules and saved configuration stay the same.
+
+### Added
+
+- Open the status window by launching Port Sync again. Use Sync now, Copy port, Open Web UI, Open log or Edit settings from the window.
+- Switch between dark and light for the current session, or use a Windows contrast theme. Press Escape to return to the tray.
+- Review the folders before removal and press Enter to cancel. Unattended removal requires -Uninstall -NoPrompt.
+
+### Changed
+
+- Recognize a successful sync, a waiting state or a problem by the shape of the tray icon. Earlier readings are labeled as last known.
+- Try a reconnect with sample data on the project page and copy commands for the installed app.
+- Read setup, settings and troubleshooting instructions in the extracted offline package.
+
+### Fixed
+
+- Require the Windows version, manifest, font license and all three icon resources to compile before building the executable.
+- Report clipboard failures during setup and keep the existing log format for scripts.
+
 ## [3.0.2] - 2026-11-24
 
 Upgraded the Windows application icon and runtime notification area status icons to full Cyclorama Dawn `v2.1.0` fidelity.
@@ -96,7 +117,9 @@ Renamed from `proton-qbit-port-sync` to `port-sync`. Re-run the installer to mov
 - Setup guide for torrenting on Windows behind Proton VPN: kill switch, interface binding, port forwarding, verification, troubleshooting.
 - MIT license.
 
-[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.2...v3.1.0
+[3.0.2]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v2.1.0...v3.0.0
 [2.1.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v2.0.1...v2.1.0

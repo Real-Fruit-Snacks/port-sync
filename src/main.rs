@@ -44,11 +44,16 @@ fn run_once(args: &config::Args) -> i32 {
     }
     sync::move_legacy_state(&s.settings, &mut s.log);
     s.log.line(&format!("port-sync {} watching {}", VERSION, s.settings.proton_logs.display()));
-    if s.cycle().ok() {
-        0
-    } else {
-        1
-    }
+    let result = s.cycle();
+    // Keep the on-disk log compatible with 2.x and label the final CLI result.
+    let line = match &result {
+        sync::Outcome::Updated { to, .. } | sync::Outcome::InSync { port: to } => format!("[ok] In sync on port {to}"),
+        sync::Outcome::Waiting(_) => "[i] Waiting for a connection or forwarded port".to_string(),
+        sync::Outcome::Problem(_) => "[x] Sync failed. Check the message above.".to_string(),
+    };
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout().lock(), "{line}");
+    i32::from(!result.ok())
 }
 
 fn main() {
@@ -57,7 +62,7 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             attach_console();
-            eprintln!("port-sync: {}\n\n{}", e, config::HELP);
+            eprintln!("[x] port-sync: {}\n\n{}", e, config::HELP);
             std::process::exit(2);
         }
     };
@@ -85,7 +90,7 @@ fn main() {
     }
     #[cfg(not(windows))]
     {
-        eprintln!("port-sync: the tray app is Windows only; use --once\n\n{}", config::HELP);
+        eprintln!("[x] port-sync: the tray app is Windows only; use --once\n\n{}", config::HELP);
         std::process::exit(2);
     }
 }

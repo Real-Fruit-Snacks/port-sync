@@ -1,7 +1,7 @@
 <!-- tools/build-dev-kit.ps1 turns this into the kit's offline\README.md; {{...}} are filled in and these comment lines dropped. -->
 # port-sync {{VERSION}} dev kit
 
-port-sync at `v{{VERSION}}` (the repo, without `.git`) and every package its checks need, so you can build `port-sync.exe`, run its tests, lint the installer, redraw the README panel and build the offline zip on a Windows x64 PC with no internet.
+port-sync at `v{{VERSION}}` (the repo, without `.git`) and every package its checks need, so you can build `port-sync.exe`, run its tests, lint the installer, rebuild the desktop fonts and build the offline zip on a Windows x64 PC with no internet.
 
 ## What's in `offline\`
 
@@ -41,11 +41,11 @@ These aren't in the kit; install them first. **Version** is what CI used when it
    powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\lint.ps1
    powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test.ps1
    pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\test.ps1
-   .\.venv\Scripts\python.exe docs\art\make-panel.py
+   .\.venv\Scripts\python.exe docs\art\build-fonts.py
    powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-offline.ps1
    ```
 
-   `cargo test` runs the sync's tests (against a stand-in qBittorrent Web UI) and runs the built program; `cargo build` writes `target\release\port-sync.exe`. `lint.ps1` and `test.ps1` load the modules from `offline\powershell` by path, at the versions in `tools\versions.psd1`. `make-panel.py` redraws `docs\assets\panel-*.svg`; if they come out unchanged, the panel matches the script. `build-offline.ps1` writes `dist\port-sync-{{VERSION}}-offline.zip`.
+   `cargo test` runs the sync's tests (against a stand-in qBittorrent Web UI) and runs the built program; `cargo build` writes `target\release\port-sync.exe`. `lint.ps1` and `test.ps1` load the modules from `offline\powershell` by path, at the versions in `tools\versions.psd1`. `build-fonts.py` rebuilds `assets\fonts` from the WOFF2 files in `docs\fonts`. The hashes should stay the same. `build-offline.ps1` writes `dist\port-sync-{{VERSION}}-offline.zip`.
 
 `tests\install.Tests.ps1` (what `test.ps1` runs) needs `target\release\port-sync.exe` and runs only from an elevated window: it registers real scheduled tasks to migrate from, and deletes `%LOCALAPPDATA%\port-sync`. On a PC where port-sync is installed, run the tests from a normal window.
 

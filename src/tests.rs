@@ -619,16 +619,22 @@ static ENV: Mutex<()> = Mutex::new(());
 
 #[cfg(windows)]
 #[test]
-fn icons_draw_the_mark_in_each_state() {
-    use crate::winutil::{render, Look};
-    for size in [16u32, 20, 24, 32, 48] {
-        let a = render(Look::InSync, size);
-        assert_eq!(a.len(), (size * size * 4) as usize);
-        // Corners are transparent, the middle of the tile is opaque.
-        assert_eq!(a[3], 0);
-        let mid = (((size / 2) * size + size / 2) * 4) as usize;
-        assert_eq!(a[mid + 3], 255);
-        assert_ne!(render(Look::Waiting, size), a);
-        assert_ne!(render(Look::Problem, size), a);
+fn all_tray_states_have_distinct_icons_at_every_size() {
+    let icons: [&[u8]; 3] =
+        [include_bytes!("../assets/app.ico"), include_bytes!("../assets/waiting.ico"), include_bytes!("../assets/attention.ico")];
+    let frames = icons.map(|ico| {
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 9, 0]);
+        let mut entries = std::collections::BTreeMap::new();
+        for e in ico[6..].as_chunks::<16>().0.iter().take(9) {
+            assert_eq!(e[0], e[1]);
+            let length = u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize;
+            let start = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
+            entries.insert(e[0], &ico[start..start + length]);
+        }
+        entries
+    });
+    for size in [16, 20, 24, 32, 40, 48, 64, 128, 0] {
+        let [ok, wait, fault] = frames.each_ref().map(|f| f[&size]);
+        assert!(ok != wait && wait != fault && fault != ok);
     }
 }

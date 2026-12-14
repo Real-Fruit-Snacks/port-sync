@@ -130,11 +130,12 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const HELP: &str = "port-sync keeps qBittorrent's listening port equal to the port Proton VPN forwards.
+pub const HELP: &str = "Port Sync\nKeep qBittorrent's listening port in sync with Proton VPN.
 
 Usage:
-  port-sync                 the tray app (what the sign-in entry starts)
-  port-sync --once          one sync, then exit 0 (in sync) or 1 (not; the output says why)
+  port-sync                 start the tray app or open its status window
+  port-sync --once          sync once and exit (0 in sync, 1 waiting or failed)
+  port-sync --help          show this guide (invalid arguments exit 2)
   port-sync --version       print the version
   port-sync --quit          stop the running tray app
 
@@ -145,7 +146,7 @@ Options (they override config.json in the state folder):
   --adapter <name>          adapter that must be up first (ProtonVPN); \"\" skips the check
   --state-dir <folder>      password file, config.json and sync.log (%LOCALAPPDATA%\\port-sync)
   --interval-sec <n>        how often to read the Proton log (15)
-  --recheck-sec <n>         how often to re-read qBittorrent's port when Proton's hasn't changed (60)
+  --recheck-sec <n>         seconds between checks of an unchanged port (60)
 ";
 
 /// The keys config.json may have, with the setting each one sets.

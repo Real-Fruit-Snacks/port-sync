@@ -2,6 +2,8 @@
 //! did; the icon shows the result, the tooltip and the menu show both ports, and a
 //! notification says when the port changes or something needs fixing.
 
+mod panel;
+
 use crate::config::{self, Args, Settings};
 use crate::sync::{self, Outcome, Syncer};
 use crate::winutil::{self, copy_w, w, Look};
@@ -28,6 +30,7 @@ const NIN_SELECT: u32 = WM_USER;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
 
+const ID_STATUS: usize = 9;
 const ID_SYNC: usize = 10;
 const ID_COPY: usize = 11;
 const ID_WEBUI: usize = 12;
@@ -49,6 +52,7 @@ struct Control {
 
 #[derive(Clone)]
 struct Status {
+    checked: String,
     outcome: Option<Outcome>,
     proton: Option<u32>,
     qbit: Option<i64>,
@@ -110,8 +114,13 @@ fn worker(shared: Arc<Shared>, args: Args) {
         }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.cycle()))
             .unwrap_or_else(|_| Outcome::Problem("error: port-sync hit a bug; it will try again".into()));
-        *shared.status.lock().unwrap() =
-            Status { outcome: Some(outcome), proton: s.proton_port, qbit: s.qbit_port, settings: s.settings.clone() };
+        *shared.status.lock().unwrap() = Status {
+            checked: chrono::Local::now().format("%H:%M:%S").to_string(),
+            outcome: Some(outcome),
+            proton: s.proton_port,
+            qbit: s.qbit_port,
+            settings: s.settings.clone(),
+        };
         post(WM_STATUS);
 
         let mut c = shared.control.lock().unwrap();
@@ -209,7 +218,7 @@ fn nid(t: &Tray) -> NOTIFYICONDATAW {
 }
 
 fn tooltip(st: &Status) -> String {
-    format!("port-sync: {}\n{}", headline(&st.outcome), ports_line(st))
+    format!("Port Sync · {}\n{}", headline(&st.outcome), ports_line(st))
 }
 
 fn add_icon(t: &Tray, tip: &str) {
@@ -260,7 +269,12 @@ fn on_status(t: &mut Tray) {
         Some(Outcome::Updated { from, to }) => {
             t.told = None;
             if allowed {
-                notify(t, &format!("qBittorrent now listens on {}", to), &format!("The port Proton VPN forwards. It was {}.", from), false);
+                notify(
+                    t,
+                    &format!("qBittorrent now listens on {}", to),
+                    &format!("Proton VPN changed the forwarded port from {} to {}.", from, to),
+                    false,
+                );
                 said = true;
             }
         }
@@ -268,14 +282,14 @@ fn on_status(t: &mut Tray) {
         Some(Outcome::Problem(m)) if t.told.as_deref() != Some(m.as_str()) => {
             t.told = Some(m.clone());
             if allowed {
-                notify(t, "port-sync needs attention", m, true);
+                notify(t, "Port Sync needs attention", m, true);
                 said = true;
             }
         }
         _ => {}
     }
-    if (t.manual || t.greet) && !said {
-        let title = if t.greet { "port-sync is running" } else { "port-sync" };
+    if (t.manual || t.greet) && !said && !panel::visible() {
+        let title = if t.greet { "Port Sync is running" } else { "Port Sync" };
         notify(t, title, &format!("{}.\n{}", headline(&st.outcome), ports_line(&st)), false);
     }
     t.manual = false;
@@ -299,6 +313,14 @@ fn open_in_notepad(p: &std::path::Path) -> bool {
     winutil::shell_open("notepad.exe", Some(&format!("\"{}\"", p.display())))
 }
 
+fn open_status(hwnd: HWND) {
+    if let Some(st) = with_tray(|t| status(t)) {
+        if !panel::open(st) {
+            show_menu(hwnd);
+        }
+    }
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(st) = with_tray(|t| status(t)) else { return };
     let port = st.proton;
@@ -311,10 +333,11 @@ fn show_menu(hwnd: HWND) {
         let sep = || {
             AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         };
-        add(1, &format!("port-sync {}", crate::VERSION), MF_GRAYED);
+        add(1, &format!("Port Sync {}", crate::VERSION), MF_GRAYED);
         add(2, &headline(&st.outcome), MF_GRAYED);
         add(3, &ports_line(&st), MF_GRAYED);
         sep();
+        add(ID_STATUS, "Open status", 0);
         add(ID_SYNC, "Sync now", 0);
         match port {
             Some(p) => add(ID_COPY, &format!("Copy port {}", p), 0),
@@ -341,7 +364,7 @@ fn show_menu(hwnd: HWND) {
 
 fn failed(hwnd: HWND, what: &str) {
     let t = w(&format!("Could not {}.", what));
-    let c = w("port-sync");
+    let c = w("Port Sync");
     unsafe {
         MessageBoxW(hwnd, t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING);
     }
@@ -349,6 +372,7 @@ fn failed(hwnd: HWND, what: &str) {
 
 fn command(hwnd: HWND, id: usize, st: &Status) {
     match id {
+        ID_STATUS => open_status(hwnd),
         ID_SYNC => {
             with_tray(|t| {
                 t.manual = true;
@@ -405,7 +429,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_TRAY => {
             match (lparam as u32) & 0xffff {
-                WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT => show_menu(hwnd),
+                WM_CONTEXTMENU => show_menu(hwnd),
+                NIN_SELECT | NIN_KEYSELECT => open_status(hwnd),
                 NIN_BALLOONUSERCLICK => {
                     if let Some(st) = with_tray(|t| status(t)) {
                         open_in_notepad(&st.settings.sync_log());
@@ -417,16 +442,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_STATUS => {
             with_tray(on_status);
+            if let Some(st) = with_tray(|t| status(t)) {
+                panel::update(st);
+            }
             0
         }
         WM_SHOW => {
-            with_tray(|t| {
-                let st = status(t);
-                notify(t, "port-sync is running", &format!("{}.\n{}", headline(&st.outcome), ports_line(&st)), false);
-            });
+            open_status(hwnd);
             0
         }
         WM_CLOSE => {
+            panel::close();
             with_tray(|t| {
                 let n = nid(t);
                 Shell_NotifyIconW(NIM_DELETE, &n);
@@ -455,7 +481,7 @@ fn find_running() -> HWND {
 pub fn quit_running() -> i32 {
     let hwnd = find_running();
     if hwnd.is_null() {
-        println!("port-sync is not running");
+        println!("[i] Port Sync is not running");
         return 0;
     }
     unsafe {
@@ -476,10 +502,10 @@ pub fn quit_running() -> i32 {
             r
         };
         if gone {
-            println!("stopped port-sync");
+            println!("[ok] Port Sync stopped");
             0
         } else {
-            println!("port-sync did not stop within 10 s");
+            eprintln!("[x] Port Sync did not stop within 10 seconds");
             1
         }
     }
@@ -503,7 +529,7 @@ pub fn run(args: &Args) -> i32 {
     let shared = Arc::new(Shared {
         control: Mutex::new(Control::default()),
         cv: Condvar::new(),
-        status: Mutex::new(Status { outcome: None, proton: None, qbit: None, settings }),
+        status: Mutex::new(Status { checked: String::new(), outcome: None, proton: None, qbit: None, settings }),
     });
 
     unsafe {
@@ -522,7 +548,7 @@ pub fn run(args: &Args) -> i32 {
             lpszClassName: class.as_ptr(),
         };
         RegisterClassW(&wc);
-        let title = w("port-sync");
+        let title = w("Port Sync");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -558,7 +584,7 @@ pub fn run(args: &Args) -> i32 {
             manual: false,
             greet: !args.autostart,
         };
-        add_icon(&tray, "port-sync: starting");
+        add_icon(&tray, "Port Sync · Starting");
         *TRAY.lock().unwrap() = Some(tray);
 
         let a = args.clone();
@@ -567,6 +593,9 @@ pub fn run(args: &Args) -> i32 {
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if panel::translate(&msg) {
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

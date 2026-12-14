@@ -4,9 +4,9 @@ name: offline
 # package registries cut off (.github/offline-cut-off.ps1):
 #   port-sync.exe                                the program, which the install line downloads
 #   port-sync-<version>-offline.zip              installs, runs and uninstalls from its folder
-#   port-sync-<version>-dev-windows-x64.zip      sets up, builds, tests, lints, redraws the panel
+#   port-sync-<version>-dev-windows-x64.zip      sets up, builds, tests, lints, rebuilds the fonts
 #                                                and builds the offline zip, from the unzipped kit
-# release.yml runs this before it publishes. Run it by hand on main before pushing a tag.
+# The release workflow stages files after these checks. It never publishes a tag.
 on:
   workflow_dispatch:
   workflow_call:
@@ -144,17 +144,18 @@ jobs:
           $v = ((Import-PowerShellDataFile .\tools\versions.psd1).Modules | Where-Object { $_.Name -eq 'Pester' }).Version
           $want = "Pester $v from $(Join-Path (Get-Location) "offline\powershell\Pester\$v")"
           if (-not ($out -match ('^' + [regex]::Escape($want) + '$'))) { throw "want '$want'" }
-      - name: The panel, redrawn with the kit's wheels
+      - name: The desktop fonts, rebuilt with the kit's wheels
         working-directory: ${{ steps.kit.outputs.dir }}
         run: |
-          $svgs = 'docs\assets\panel-dark.svg', 'docs\assets\panel-light.svg'
-          $before = @($svgs | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace "`r", '' })
-          & .\.venv\Scripts\python.exe docs\art\make-panel.py
+          $fonts = (Get-ChildItem assets\fonts\*.ttf).FullName
+          if ($fonts.Count -ne 3) { throw 'Expected three desktop fonts' }
+          $before = @($fonts | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
+          & .\.venv\Scripts\python.exe docs\art\build-fonts.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          for ($i = 0; $i -lt $svgs.Count; $i++) {
-            if (((Get-Content -LiteralPath $svgs[$i] -Raw) -replace "`r", '') -cne $before[$i]) { throw "$($svgs[$i]) no longer matches docs\art\make-panel.py" }
+          for ($i = 0; $i -lt $fonts.Count; $i++) {
+            if ((Get-FileHash -LiteralPath $fonts[$i]).Hash -cne $before[$i]) { throw "$($fonts[$i]) changed" }
           }
-          Write-Host 'panel: unchanged'
+          Write-Host '[ok] Desktop fonts match'
       - name: tools\build-offline.ps1, the same zip as the release's
         working-directory: ${{ steps.kit.outputs.dir }}
         run: |
@@ -201,7 +202,8 @@ jobs:
           if ($top.Count -ne 1 -or -not $top[0].PSIsContainer) { throw "the zip should hold one folder, not: $($top.Name -join ', ')" }
           $root = $top[0].FullName
           $have = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) } | Sort-Object)
-          $want = @('CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD-PARTY-LICENSES.txt', 'docs\setup-guide.md', 'install.ps1', 'port-sync.exe' | Sort-Object)
+          $want = @('CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD-PARTY-LICENSES.txt', 'SECURITY.md',
+                    'docs\setup-guide.md', 'docs\USAGE.md', 'docs\assets\cover-dark.svg', 'docs\assets\cover-light.svg', 'install.ps1', 'port-sync.exe' | Sort-Object)
           if (Compare-Object $have $want) { throw "the zip holds: $($have -join ', ')" }
           if ((Get-FileHash "$root\port-sync.exe").Hash -ne (Get-FileHash "$env:RUNNER_TEMP/downloads/port-sync.exe").Hash) { throw "the zip's port-sync.exe isn't the release's" }
           Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
@@ -279,7 +281,7 @@ jobs:
       - name: Uninstall from the folder
         working-directory: ${{ steps.zip.outputs.dir }}
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -NoPrompt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Get-Process -Name port-sync -ErrorAction SilentlyContinue) { throw 'port-sync is still running' }
           if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'port-sync') { throw 'the Run entry is still there' }

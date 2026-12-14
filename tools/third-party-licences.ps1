@@ -34,4 +34,6 @@ try {
     & $exe generate --locked --fail about.hbs -o $Out
     if ($LASTEXITCODE -ne 0) { throw "cargo-about failed with exit code $LASTEXITCODE" }
 } finally { Pop-Location }
+$fonts = [IO.File]::ReadAllText((Join-Path $root 'docs\fonts\OFL.txt'))
+[IO.File]::AppendAllText($Out, "`r`n`r`nPort Sync desktop fonts`r`n$fonts")
 Write-Host "wrote $Out ($((Get-Item -LiteralPath $Out).Length) bytes)"

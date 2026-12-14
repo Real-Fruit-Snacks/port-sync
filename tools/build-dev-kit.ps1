@@ -1,6 +1,6 @@
 # build-dev-kit.ps1 - builds dist\port-sync-<version>-dev-windows-x64.zip: the repo at a git ref
-# plus every package its checks need, so port-sync can be built, linted, tested, its panel
-# redrawn and its offline zip built on a Windows x64 PC with no internet. It unzips to one
+# plus every package its checks need, so port-sync can be built, linted, tested, its fonts
+# rebuilt and its offline zip built on a Windows x64 PC with no internet. It unzips to one
 # folder, port-sync-<version>-dev\, with offline\ next to the source:
 #   cargo\vendor\     every Rust crate Cargo.lock names (cargo vendor), each with its licence
 #   cargo\config.toml the cargo settings that build from cargo\vendor only
@@ -170,7 +170,7 @@ directory = "offline/cargo/vendor"
         if ($unknown) { throw "$($m.Name) $($m.Version) ships DLLs with no licence here: $($unknown.Name -join ', ')" }
     }
 
-    # 4. Wheels for the panel, binary only, for CPython <series> on Windows x64
+    # 4. Wheels for the desktop fonts, binary only, for CPython <series> on Windows x64
     $wheels = Join-Path $offline 'python'
     $req    = Join-Path $kit 'docs\art\requirements.txt'
     Invoke-WithRetry 'pip download' {
@@ -226,7 +226,7 @@ directory = "offline/cargo/vendor"
         [ordered]@{ Name = 'PowerShell 7'; Version = $PwshVersion; Minimum = $pwshMinimum; Usable = "$pwshMinimum or later"
                     For = 'the tests in PowerShell 7'; Url = "https://github.com/PowerShell/PowerShell/releases/download/v$PwshVersion/PowerShell-$PwshVersion-win-x64.msi"; Note = '' }
         [ordered]@{ Name = 'Python'; Version = $pins.Python; Minimum = $pySeries; Usable = "any $pySeries.x"
-                    For = 'redrawing the panel (docs\art\make-panel.py)'; Url = "https://www.python.org/ftp/python/$($pins.Python)/python-$($pins.Python)-amd64.exe"; Note = '' }
+                    For = 'rebuilding the desktop fonts (docs\art\build-fonts.py)'; Url = "https://www.python.org/ftp/python/$($pins.Python)/python-$($pins.Python)-amd64.exe"; Note = '' }
         [ordered]@{ Name = 'Git'; Version = $gitVersion; Minimum = ''; Usable = 'any'
                     For = 'sending a change; nothing in the kit runs it'; Url = $gitUrl; Note = 'Optional' }
         [ordered]@{ Name = 'qbittorrent-nox'; Version = $pins.QbittorrentNox; Minimum = ''; Usable = $pins.QbittorrentNox
