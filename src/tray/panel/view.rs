@@ -9,6 +9,7 @@ pub(super) struct Summary {
     pub title: &'static str,
     pub hint: String,
     pub cycle: String,
+    spoken_cycle: String,
     pub vpn: String,
     pub client: String,
     pub caption: &'static str,
@@ -38,10 +39,12 @@ impl Summary {
             }
             Some(Outcome::Problem(_)) => ("Needs attention", "Open the log for details, then check your Web UI settings.".into()),
         };
-        let cycle = if s.checked.is_empty() {
-            "First check in progress".into()
+        let (cycle, spoken_cycle) = if s.checked.is_empty() {
+            ("First check in progress".into(), "First check in progress".into())
         } else {
-            format!("Last cycle {}   /   Every {} s", s.checked, s.settings.interval_sec)
+            let secs = s.settings.interval_sec;
+            let interval = if secs == 1 { "second" } else { "seconds" };
+            (format!("Last cycle {}   /   Every {secs} s", s.checked), format!("Last cycle {}. Every {secs} {interval}", s.checked))
         };
         let vpn = s.proton.map(|p| p.to_string()).unwrap_or_else(|| "—".into());
         let client = s.qbit.map(|p| p.to_string()).unwrap_or_else(|| "—".into());
@@ -52,19 +55,16 @@ impl Summary {
         } else {
             "Last known port"
         };
-        Self { state, title, hint, cycle, vpn, client, caption }
+        Self { state, title, hint, cycle, spoken_cycle, vpn, client, caption }
     }
     pub fn spoken(&self) -> String {
-        let describe = |v: &str| if v == "—" { "unknown".to_string() } else { v.to_string() };
-        format!(
-            "{}. {} Proton VPN, forwarded port {}. qBittorrent, {} {}. {}.",
-            self.title,
-            self.hint,
-            describe(&self.vpn),
-            self.caption,
-            describe(&self.client),
-            self.cycle
-        )
+        let port = if self.vpn == "—" { "unknown" } else { &self.vpn };
+        let client = if self.client == "—" {
+            "listening port unknown".to_string()
+        } else {
+            format!("{} {}", self.caption.to_lowercase(), self.client)
+        };
+        format!("{}. {} Proton VPN, forwarded port {port}. qBittorrent, {client}. {}.", self.title, self.hint, self.spoken_cycle)
     }
 }
 
@@ -79,6 +79,20 @@ mod tests {
             qbit: Some(46001),
             settings: Default::default(),
         })
+    }
+    #[test]
+    fn missing_readings_are_announced_once_per_port() {
+        let waiting = Summary::new(&Status {
+            outcome: Some(Outcome::Waiting(sync::NO_PORT.into())),
+            checked: "13:45:21".into(),
+            proton: None,
+            qbit: None,
+            settings: Default::default(),
+        });
+        let report = waiting.spoken();
+        assert!(report.contains("Proton VPN, forwarded port unknown. qBittorrent, listening port unknown."));
+        assert!(report.ends_with("Last cycle 13:45:21. Every 15 seconds."));
+        assert!(sample(Outcome::Waiting(sync::NO_PORT.into())).spoken().contains("last known port 46001"));
     }
     #[test]
     fn disconnected_ports_are_explicitly_historical() {
