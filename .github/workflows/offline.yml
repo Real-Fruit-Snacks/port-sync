@@ -28,7 +28,7 @@ jobs:
           $p = Import-PowerShellDataFile tools/versions.psd1
           "python=$($p.Python)" >> $env:GITHUB_OUTPUT
           "rust=$($p.Rust)" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ steps.pins.outputs.python }}
       - uses: dtolnay/rust-toolchain@master
@@ -99,7 +99,7 @@ jobs:
           "dir=$($top[0].FullName)" >> $env:GITHUB_OUTPUT
           "python=$($pins.Python)" >> $env:GITHUB_OUTPUT
           "rust=$($pins.Rust)" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ steps.kit.outputs.python }}
       - uses: dtolnay/rust-toolchain@master

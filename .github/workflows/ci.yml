@@ -120,7 +120,7 @@ jobs:
         id: pins
         shell: pwsh
         run: '"python=$((Import-PowerShellDataFile tools/versions.psd1).Python)" >> $env:GITHUB_OUTPUT'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ steps.pins.outputs.python }}
       - name: Rebuild the desktop fonts
