@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-20
+
+Port Sync now keeps qBittorrent on your VPN adapter, and you can pick that adapter in the status window. With AI access turned on, an AI app can check the port sync and manage your torrents.
+
 ### Added
 
 - Move qBittorrent back to the VPN adapter when it ends up bound to another one. qBittorrent saves the adapter as a Windows number, and another tunnel that comes up first, such as NetBird, can take that number. The log, the notification and the status window name both adapters. Port Sync leaves **Any interface** alone. Make sure `adapter` names your VPN adapter, because qBittorrent is now moved onto it. Set it to `""` to turn off both the wait and the binding check.
@@ -123,7 +127,8 @@ Renamed from `proton-qbit-port-sync` to `port-sync`. Re-run the installer to mov
 - Setup guide for torrenting on Windows behind Proton VPN: kill switch, interface binding, port forwarding, verification, troubleshooting.
 - MIT license.
 
-[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.0...v3.0.1
