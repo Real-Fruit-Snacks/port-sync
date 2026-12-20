@@ -7,8 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 ### Added
 
 - Move qBittorrent back to the VPN adapter when it ends up bound to another one. qBittorrent saves the adapter as a Windows number, and another tunnel that comes up first, such as NetBird, can take that number. The log, the notification and the status window name both adapters. Port Sync leaves **Any interface** alone. Make sure `adapter` names your VPN adapter, because qBittorrent is now moved onto it. Set it to `""` to turn off both the wait and the binding check.
-- Pick the VPN adapter from a list in the status window instead of editing `config.json`. The pick is saved and checked straight away, and it moves qBittorrent onto that adapter even from **Any interface**.
-- Let an AI app such as Claude Code or Claude Desktop check the port sync and manage torrents through MCP with `port-sync --mcp`. AI access is off until you turn it on in the status window or the tray menu. The AI can look at torrents, add them, and pause, resume, recheck or reannounce them. It can't remove torrents, change settings or see the password. Each change is logged to `sync.log`.
+- Pick the VPN adapter from a list in the status window instead of editing `config.json`. The list follows the window's theme. The pick is saved and checked straight away, and it moves qBittorrent onto that adapter even from **Any interface**.
+- Let an AI app such as Claude Code or Claude Desktop check the port sync and manage torrents through MCP with `port-sync --mcp`. AI access is off until you turn it on in the status window or the tray menu. A copy button beside the switch copies a setup prompt for the AI app. The AI can look at torrents, add them, and pause, resume, recheck or reannounce them. It can't remove torrents, change settings or see the password. Each change is logged to `sync.log`.
 
 ## [3.1.0] - 2026-12-14
 

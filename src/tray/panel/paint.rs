@@ -19,27 +19,27 @@ pub(super) unsafe fn caption(h: HWND, hc: bool) {
     DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
 }
 
-struct Palette {
-    bg: u32,
-    panel: u32,
-    line: u32,
-    ink: u32,
-    muted: u32,
-    steel: u32,
-    action: u32,
-    on_action: u32,
-    hot: u32,
-    ok: u32,
-    wait: u32,
-    error: u32,
+pub(super) struct Palette {
+    pub(super) bg: u32,
+    pub(super) panel: u32,
+    pub(super) line: u32,
+    pub(super) ink: u32,
+    pub(super) muted: u32,
+    pub(super) steel: u32,
+    pub(super) action: u32,
+    pub(super) on_action: u32,
+    pub(super) hot: u32,
+    pub(super) ok: u32,
+    pub(super) wait: u32,
+    pub(super) error: u32,
 }
 
-const fn rgb(hex: u32) -> u32 {
+pub(super) const fn rgb(hex: u32) -> u32 {
     hex.swap_bytes() >> 8
 }
 
 impl Palette {
-    unsafe fn get(hc: bool) -> Self {
+    pub(super) unsafe fn get(hc: bool) -> Self {
         if hc {
             let bg = GetSysColor(COLOR_WINDOW);
             let ink = GetSysColor(COLOR_WINDOWTEXT);
@@ -96,7 +96,7 @@ fn rect(x: i32, y: i32, width: i32, height: i32) -> RECT {
     RECT { left: px(x), top: px(y), right: px(x + width), bottom: px(y + height) }
 }
 
-unsafe fn fill(dc: HDC, r: &RECT, color: u32) {
+pub(super) unsafe fn fill(dc: HDC, r: &RECT, color: u32) {
     let b = CreateSolidBrush(color);
     FillRect(dc, r, b);
     DeleteObject(b);
@@ -108,7 +108,7 @@ pub(super) unsafe fn background(hwnd: HWND, dc: HDC) {
     fill(dc, &r, Palette::get(contrast()).bg);
 }
 
-unsafe fn rounded(dc: HDC, r: RECT, radius: i32, color: u32) {
+pub(super) unsafe fn rounded(dc: HDC, r: RECT, radius: i32, color: u32) {
     let brush = CreateSolidBrush(color);
     let before = SelectObject(dc, brush);
     let pen = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -151,20 +151,40 @@ thread_local! {
 }
 
 #[derive(Clone, Copy)]
-enum Face {
+pub(super) enum Face {
     Body,
     Bold,
     Mono,
 }
 
-unsafe fn text(dc: HDC, mut r: RECT, value: &str, face: Face, size: i32, ink: u32, flags: u32) {
+/// Loads the embedded fonts if nothing has drawn yet.
+pub(super) fn fonts() {
+    FONTS.with(|_| {});
+}
+
+unsafe fn font(face: Face, size: i32) -> HFONT {
     let (name, weight) = match face {
         Face::Body => ("Albert Sans", 400),
         Face::Bold => ("Albert Sans", 700),
         Face::Mono => ("Azeret Mono", 600),
     };
-    let font =
-        CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, w(name).as_ptr());
+    CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, w(name).as_ptr())
+}
+
+/// How wide `value` is in device pixels, in the face and size `text` would draw it.
+pub(super) unsafe fn text_width(dc: HDC, value: &str, face: Face, size: i32) -> i32 {
+    let font = font(face, size);
+    let old = SelectObject(dc, font);
+    let s = w(value);
+    let mut extent: SIZE = zeroed();
+    GetTextExtentPoint32W(dc, s.as_ptr(), s.len() as i32 - 1, &mut extent);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    extent.cx
+}
+
+pub(super) unsafe fn text(dc: HDC, mut r: RECT, value: &str, face: Face, size: i32, ink: u32, flags: u32) {
+    let font = font(face, size);
     let old = SelectObject(dc, font);
     SetTextColor(dc, ink);
     DrawTextW(dc, w(value).as_ptr(), -1, &mut r, flags | DT_NOPREFIX);
@@ -296,6 +316,8 @@ unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool, st: &sup
         crate::tray::picker::label(&st.settings.adapter)
     } else if id == ID_AI {
         super::ai_label(AI_ON.get()).to_string()
+    } else if id == ID_PROMPT {
+        String::new()
     } else {
         match ACTIONS.iter().find(|(n, _)| *n == id) {
             Some((_, base)) => label(id, base, hc).to_string(),
@@ -354,7 +376,31 @@ unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool, st: &sup
         r.right -= px(28);
         r.left += px(12);
     }
+    if id == ID_PROMPT {
+        glyph(dc, &r, fg, PROMPT_COPIED.get());
+        return;
+    }
     text(dc, r, &caption, Face::Bold, 15, fg, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+}
+
+/// The copy button's 18 px icon, centred: two squares, or a tick once the prompt is copied.
+unsafe fn glyph(dc: HDC, r: &RECT, ink: u32, copied: bool) {
+    let (x, y) = ((r.left + r.right) / 2 - px(9), (r.top + r.bottom) / 2 - px(9));
+    let at = |dx: i32, dy: i32| POINT { x: x + px(dx), y: y + px(dy) };
+    let pen = CreatePen(PS_SOLID, px(2), ink);
+    let old_pen = SelectObject(dc, pen);
+    let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    if copied {
+        let tick = [at(3, 9), at(7, 13), at(15, 5)];
+        Polyline(dc, tick.as_ptr(), tick.len() as i32);
+    } else {
+        let back = [at(12, 4), at(12, 2), at(2, 2), at(2, 12), at(4, 12)];
+        Polyline(dc, back.as_ptr(), back.len() as i32);
+        RoundRect(dc, x + px(6), y + px(6), x + px(17), y + px(17), px(4), px(4));
+    }
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
 }
 
 pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {

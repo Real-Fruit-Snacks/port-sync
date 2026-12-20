@@ -1,6 +1,7 @@
 //! Modeless status window for the existing tray worker. All HWNDs stay on
 //! the UI thread. The worker only posts messages to the hidden tray window.
 
+mod menu;
 mod paint;
 mod view;
 
@@ -24,6 +25,7 @@ const ID_REPORT: usize = 50;
 const ID_THEME: usize = 51;
 const ID_ADAPTER: usize = 52;
 const ID_AI: usize = 53;
+const ID_PROMPT: usize = 54;
 const ACTIONS: [(usize, &str); 6] = [
     (ID_SYNC, "Sync now"),
     (ID_COPY, "Copy port"),
@@ -41,6 +43,11 @@ thread_local! {
     static COPIED: Cell<Option<u32>> = const { Cell::new(None) };
     /// AI access as config.json said at the last refresh, for painting the switch.
     static AI_ON: Cell<bool> = const { Cell::new(false) };
+    /// The copy button shows a tick for 2 seconds after it copied the AI prompt.
+    static PROMPT_COPIED: Cell<bool> = const { Cell::new(false) };
+    static TIP: Cell<HWND> = const { Cell::new(null_mut()) };
+    /// The theme the tooltip was last given: 0 none yet, 1 dark, 2 Windows' default.
+    static TIP_THEME: Cell<u8> = const { Cell::new(0) };
     static HOVER: Cell<HWND> = const { Cell::new(null_mut()) };
     static DPI: Cell<i32> = const { Cell::new(96) };
 }
@@ -162,15 +169,18 @@ unsafe fn create() -> HWND {
         return h;
     }
     WINDOW.set(h);
-    // The picker comes before the actions, so it is first in the tab order as on screen.
-    for (id, label) in [(ID_REPORT, "Port status"), (ID_ADAPTER, "VPN adapter"), (ID_AI, "AI access")].into_iter().chain(ACTIONS) {
+    // The picker comes before the actions, so it is first in the tab order as on screen. The
+    // copy button stays hidden until AI access is on.
+    let first = [(ID_REPORT, "Port status"), (ID_ADAPTER, "VPN adapter"), (ID_AI, "AI access"), (ID_PROMPT, prompt_label(false))];
+    for (id, label) in first.into_iter().chain(ACTIONS) {
         const SS_OWNERDRAW: u32 = 13;
         let (kind, style) = if id == ID_REPORT { ("STATIC", SS_OWNERDRAW) } else { ("BUTTON", WS_TABSTOP | BS_OWNERDRAW as u32) };
+        let visible = if id == ID_PROMPT { 0 } else { WS_VISIBLE };
         let child = CreateWindowExW(
             0,
             w(kind).as_ptr(),
             w(label).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
+            WS_CHILD | visible | style,
             0,
             0,
             1,
@@ -188,8 +198,45 @@ unsafe fn create() -> HWND {
             SetWindowSubclass(child, Some(track), 1, 0);
         }
     }
+    add_tip(h, GetDlgItem(h, ID_PROMPT as i32));
     fit(h, GetDpiForWindow(h), None);
     h
+}
+
+/// A tooltip that names the copy button for the pointer. Screen readers read its window text.
+unsafe fn add_tip(h: HWND, copy: HWND) {
+    use windows_sys::Win32::UI::Controls::*;
+    let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_WIN95_CLASSES };
+    InitCommonControlsEx(&icc);
+    let tip = CreateWindowExW(
+        WS_EX_TOPMOST,
+        TOOLTIPS_CLASSW,
+        null(),
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        h,
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    if tip.is_null() {
+        return;
+    }
+    let mut text = w("Copy a setup prompt for your AI app");
+    let info = TTTOOLINFOW {
+        cbSize: size_of::<TTTOOLINFOW>() as u32,
+        uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+        hwnd: h,
+        uId: copy as usize,
+        lpszText: text.as_mut_ptr(),
+        ..zeroed()
+    };
+    SendMessageW(tip, TTM_ADDTOOLW, 0, &info as *const TTTOOLINFOW as LPARAM);
+    TIP.set(tip);
+    TIP_THEME.set(0);
 }
 
 unsafe fn fit(hwnd: HWND, dpi: u32, origin: Option<RECT>) {
@@ -219,9 +266,12 @@ unsafe fn fit(hwnd: HWND, dpi: u32, origin: Option<RECT>) {
 
 unsafe fn layout(hwnd: HWND) {
     MoveWindow(GetDlgItem(hwnd, ID_REPORT as i32), 0, 0, px(WIDTH), px(262), 1);
-    // The picker spans two columns; the third is kept for the AI access switch.
+    // The picker spans two columns. The AI access switch fills the third, and shares it with
+    // the copy button while access is on.
     MoveWindow(GetDlgItem(hwnd, ID_ADAPTER as i32), px(22), px(266), px(350) - px(22), px(44), 1);
-    MoveWindow(GetDlgItem(hwnd, ID_AI as i32), px(358), px(266), px(518) - px(358), px(44), 1);
+    let right = if AI_ON.get() { 470 } else { 518 };
+    MoveWindow(GetDlgItem(hwnd, ID_AI as i32), px(358), px(266), px(right) - px(358), px(44), 1);
+    MoveWindow(GetDlgItem(hwnd, ID_PROMPT as i32), px(476), px(266), px(518) - px(476), px(44), 1);
     for (i, (id, _)) in ACTIONS.iter().enumerate() {
         let x = 22 + (i as i32 % 3) * 168;
         let y = 318 + (i as i32 / 3) * 52;
@@ -235,6 +285,30 @@ pub(super) fn ai_label(on: bool) -> &'static str {
         "AI access: On"
     } else {
         "AI access: Off"
+    }
+}
+
+/// The tray's state folder when it isn't the default one, for the AI prompt.
+fn custom_state_dir(s: &crate::config::Settings) -> Option<String> {
+    (s.state_dir != crate::config::default_state_dir()).then(|| s.state_dir.display().to_string())
+}
+
+/// The copy button's name, which screen readers read; the button itself shows an icon.
+fn prompt_label(copied: bool) -> &'static str {
+    if copied {
+        "AI prompt copied"
+    } else {
+        "Copy AI prompt"
+    }
+}
+
+/// Sets a control's text only when it changed, so a screen reader isn't told it every cycle.
+unsafe fn retitle(child: HWND, text: &str) {
+    let text = w(text);
+    let mut old = [0u16; 32];
+    GetWindowTextW(child, old.as_mut_ptr(), old.len() as i32);
+    if !old.starts_with(&text) {
+        SetWindowTextW(child, text.as_ptr());
     }
 }
 
@@ -262,16 +336,28 @@ unsafe fn refresh(hwnd: HWND) {
     let picker = GetDlgItem(hwnd, ID_ADAPTER as i32);
     SetWindowTextW(picker, w(&super::picker::label(&st.settings.adapter)).as_ptr());
     InvalidateRect(picker, null(), 0);
-    // Only when it changed, so a screen reader on the switch isn't told its name every cycle.
     let switch = GetDlgItem(hwnd, ID_AI as i32);
-    AI_ON.set(crate::config::mcp_on(&st.settings));
-    let text = w(ai_label(AI_ON.get()));
-    let mut old = [0u16; 32];
-    GetWindowTextW(switch, old.as_mut_ptr(), old.len() as i32);
-    if !old.starts_with(&text) {
-        SetWindowTextW(switch, text.as_ptr());
+    let copy = GetDlgItem(hwnd, ID_PROMPT as i32);
+    let on = crate::config::mcp_on(&st.settings);
+    if on != AI_ON.get() {
+        AI_ON.set(on);
+        if !on && GetFocus() == copy {
+            SetFocus(switch);
+        }
+        ShowWindow(copy, if on { SW_SHOWNA } else { SW_HIDE });
+        layout(hwnd);
     }
+    retitle(switch, ai_label(on));
     InvalidateRect(switch, null(), 0);
+    retitle(copy, prompt_label(PROMPT_COPIED.get()));
+    InvalidateRect(copy, null(), 0);
+    let tip = TIP.get();
+    let dark = !hc && !LIGHT.get();
+    if !tip.is_null() && TIP_THEME.get() != 2 - u8::from(dark) {
+        let theme = w("DarkMode_Explorer");
+        windows_sys::Win32::UI::Controls::SetWindowTheme(tip, if dark { theme.as_ptr() } else { null() }, null());
+        TIP_THEME.set(2 - u8::from(dark));
+    }
     for (id, name) in ACTIONS {
         let child = GetDlgItem(hwnd, id as i32);
         let enabled = match id {
@@ -284,12 +370,7 @@ unsafe fn refresh(hwnd: HWND) {
             SetFocus(GetNextDlgTabItem(hwnd, child, 0));
         }
         EnableWindow(child, i32::from(enabled));
-        let text = w(label(id, name, hc));
-        let mut old = [0u16; 32];
-        GetWindowTextW(child, old.as_mut_ptr(), old.len() as i32);
-        if !old.starts_with(&text) {
-            SetWindowTextW(child, text.as_ptr());
-        }
+        retitle(child, label(id, name, hc));
         InvalidateRect(child, null(), 0);
     }
 }
@@ -320,26 +401,47 @@ unsafe fn act(hwnd: HWND, id: usize) {
         ID_WEBUI | ID_LOG | ID_SETTINGS => super::command(hwnd, id, &st),
         ID_ADAPTER => pick(hwnd, &st),
         ID_AI => super::toggle_ai(hwnd),
+        ID_PROMPT => {
+            let prompt = crate::mcp::setup_prompt(&winutil::exe_path(), custom_state_dir(&st.settings).as_deref());
+            if winutil::copy_text(hwnd, &prompt) {
+                PROMPT_COPIED.set(true);
+                SetTimer(hwnd, 2, 2000, None);
+            } else {
+                super::failed(hwnd, "copy the AI prompt");
+            }
+        }
         _ => return,
     }
     refresh(hwnd);
 }
 
 /// The adapter menu, opened under the picker so it lines up for mouse and keyboard alike.
+/// Its lines are drawn in the window's colours, except under high contrast.
 unsafe fn pick(hwnd: HWND, st: &Status) {
     let list = super::picker::items(&crate::platform::adapters(), &st.settings.adapter);
-    let menu = CreatePopupMenu();
-    for (i, item) in list.iter().enumerate() {
-        if i + 1 == list.len() {
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        }
-        let flags = MF_STRING | if item.checked { MF_CHECKED } else { 0 };
-        AppendMenuW(menu, flags, i + 1, w(&item.label).as_ptr());
+    let hc = paint::contrast();
+    let (menu, lines) = menu::build(&list, !hc);
+    let brush = if hc { null_mut() } else { CreateSolidBrush(paint::Palette::get(false).panel) };
+    if !brush.is_null() {
+        let mi = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_BACKGROUND | MIM_STYLE,
+            dwStyle: MNS_NOCHECK,
+            hbrBack: brush,
+            ..zeroed()
+        };
+        SetMenuInfo(menu, &mi);
     }
     let mut r: RECT = zeroed();
     GetWindowRect(GetDlgItem(hwnd, ID_ADAPTER as i32), &mut r);
+    let frame = (!hc).then(|| menu::Frame::set(menu::frame_mode(LIGHT.get(), hc)));
     let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom, 0, hwnd, null());
+    drop(frame);
     DestroyMenu(menu);
+    drop(lines);
+    if !brush.is_null() {
+        DeleteObject(brush);
+    }
     if let Some(item) = (cmd as usize).checked_sub(1).and_then(|i| list.get(i)) {
         super::pick_adapter(hwnd, &item.adapter);
     }
@@ -369,9 +471,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             paint::background(h, wp as HDC);
             1
         }
+        WM_MEASUREITEM if lp != 0 => {
+            let m = &mut *(lp as *mut windows_sys::Win32::UI::Controls::MEASUREITEMSTRUCT);
+            if m.CtlType == windows_sys::Win32::UI::Controls::ODT_MENU && m.itemData != 0 {
+                menu::measure(h, m);
+            }
+            1
+        }
         WM_DRAWITEM if lp != 0 => {
             let item = &*(lp as *const DRAWITEMSTRUCT);
-            if let Some(st) = current() {
+            if item.CtlType == windows_sys::Win32::UI::Controls::ODT_MENU {
+                if item.itemData != 0 {
+                    menu::draw(item);
+                }
+            } else if let Some(st) = current() {
                 paint::draw(item, &st);
             }
             1
@@ -388,6 +501,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_TIMER if wp == 1 => {
             KillTimer(h, 1);
             COPIED.set(None);
+            refresh(h);
+            0
+        }
+        WM_TIMER if wp == 2 => {
+            KillTimer(h, 2);
+            PROMPT_COPIED.set(false);
             refresh(h);
             0
         }
@@ -412,6 +531,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             WINDOW.set(null_mut());
             VALUE.replace(None);
             COPIED.set(None);
+            PROMPT_COPIED.set(false);
+            AI_ON.set(false);
+            TIP.set(null_mut());
             DefWindowProcW(h, msg, wp, lp)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
@@ -497,4 +619,114 @@ fn the_ai_switch_shows_its_state() {
         assert_eq!(ai_label(false), "AI access: Off");
         close();
     }
+}
+
+#[cfg(test)]
+unsafe fn client_rect(h: HWND, child: HWND) -> RECT {
+    let mut r: RECT = zeroed();
+    GetWindowRect(child, &mut r);
+    MapWindowPoints(null_mut(), h, (&mut r as *mut RECT).cast(), 2);
+    r
+}
+
+#[cfg(test)]
+unsafe fn text_of(child: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = GetWindowTextW(child, buf.as_mut_ptr(), buf.len() as i32);
+    String::from_utf16_lossy(&buf[..n as usize])
+}
+
+#[cfg(test)]
+unsafe fn shown(child: HWND) -> bool {
+    GetWindowLongW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0
+}
+
+#[cfg(test)]
+#[test]
+fn the_copy_button_shows_only_with_ai_access_on() {
+    unsafe {
+        let h = create();
+        assert!(!h.is_null());
+        let switch = GetDlgItem(h, ID_AI as i32);
+        let copy = GetDlgItem(h, ID_PROMPT as i32);
+        assert!(!copy.is_null());
+        let t = crate::testkit::TempDir::new("panel-copy");
+        let settings = crate::config::Settings { state_dir: t.state(), ..Default::default() };
+        let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
+        update(status.clone());
+        assert!(!shown(copy), "hidden while AI access is off");
+        let s = client_rect(h, switch);
+        assert_eq!((s.left, s.right), (px(358), px(518)));
+        std::fs::write(t.state().join("config.json"), r#"{"mcp": true}"#).unwrap();
+        update(status);
+        assert!(shown(copy));
+        let (s, c) = (client_rect(h, switch), client_rect(h, copy));
+        assert_eq!((s.left, s.right), (px(358), px(470)));
+        assert_eq!((c.left, c.right, c.top, c.bottom), (px(476), px(518), px(266), px(310)));
+        assert_eq!(text_of(switch), "AI access: On");
+        assert_eq!(text_of(copy), "Copy AI prompt");
+        close();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_copy_button_keeps_the_grid_at_any_scale() {
+    unsafe {
+        let h = create();
+        assert!(!h.is_null());
+        let switch = GetDlgItem(h, ID_AI as i32);
+        let copy = GetDlgItem(h, ID_PROMPT as i32);
+        AI_ON.set(true);
+        for dpi in [96, 120, 144, 168] {
+            DPI.set(dpi);
+            layout(h);
+            let (s, c) = (client_rect(h, switch), client_rect(h, copy));
+            assert_eq!(s.left, px(358), "at {dpi} dpi");
+            assert_eq!(c.right, px(518), "at {dpi} dpi");
+            assert_eq!(c.left - s.right, px(476) - px(470), "at {dpi} dpi");
+            assert!(c.right <= px(WIDTH));
+        }
+        close();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn hiding_the_copy_button_moves_focus_to_the_switch() {
+    unsafe {
+        let h = create();
+        assert!(!h.is_null());
+        let switch = GetDlgItem(h, ID_AI as i32);
+        let copy = GetDlgItem(h, ID_PROMPT as i32);
+        let t = crate::testkit::TempDir::new("panel-focus");
+        std::fs::write(t.state().join("config.json"), r#"{"mcp": true}"#).unwrap();
+        let settings = crate::config::Settings { state_dir: t.state(), ..Default::default() };
+        let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
+        update(status.clone());
+        SetFocus(copy);
+        if GetFocus() == copy {
+            std::fs::write(t.state().join("config.json"), r#"{"mcp": false}"#).unwrap();
+            update(status);
+            assert_eq!(GetFocus(), switch);
+            assert!(!shown(copy));
+        }
+        close();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_copy_button_says_what_it_did() {
+    assert_eq!(prompt_label(false), "Copy AI prompt");
+    assert_eq!(prompt_label(true), "AI prompt copied");
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_custom_state_folder_goes_into_the_prompt() {
+    let default = crate::config::Settings::default();
+    assert_eq!(custom_state_dir(&default), None);
+    let custom = crate::config::Settings { state_dir: r"D:\Port Sync Test\state".into(), ..Default::default() };
+    assert_eq!(custom_state_dir(&custom).as_deref(), Some(r"D:\Port Sync Test\state"));
 }
