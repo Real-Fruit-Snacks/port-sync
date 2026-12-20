@@ -1,4 +1,5 @@
-//! qBittorrent's Web UI API: log in, read and set the listening port, log out.
+//! qBittorrent's Web UI API: log in, read and set the listening port and the network
+//! interface, log out.
 
 use std::time::Duration;
 
@@ -7,6 +8,22 @@ pub enum LoginError {
     Rejected,
     /// Nothing answered: qBittorrent isn't running, or the Web UI is off.
     Unreachable,
+}
+
+/// An adapter from qBittorrent's networkInterfaceList: the Windows name and qBittorrent's ID.
+pub struct Iface {
+    pub name: String,
+    pub value: String,
+}
+
+/// An adapter ID as a person reads it: the adapter that has the ID now, "Any interface" for
+/// none, or the ID itself when no adapter has it.
+pub fn iface_name(list: &[Iface], id: &str) -> String {
+    match list.iter().find(|i| i.value == id) {
+        Some(i) => i.name.clone(),
+        None if id.is_empty() => "Any interface".to_string(),
+        None => id.to_string(),
+    }
 }
 
 pub struct Session {
@@ -73,11 +90,64 @@ impl Session {
         }
     }
 
+    /// A GET's body as text. `path` may carry a query.
+    pub fn get_text(&self, path: &str) -> Result<String, String> {
+        self.get(path).call().map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))
+    }
+
+    pub fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
+        serde_json::from_str(&self.get_text(path)?).map_err(|_| format!("{} did not answer JSON", path))
+    }
+
+    /// A form POST; the body of the answer.
+    pub fn post_form(&self, path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
+        self.post(path).send_form(fields).map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))
+    }
+
+    /// The Web API version as (major, minor): 2.11 and later is qBittorrent 5.
+    pub fn webapi_version(&self) -> Result<(u32, u32), String> {
+        let path = "/api/v2/app/webapiVersion";
+        let text = self.get_text(path)?;
+        let mut parts = text.trim().split('.').map(|p| p.parse::<u32>());
+        match (parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => Ok((major, minor)),
+            _ => Err(format!("{} answered '{}', not a version", path, text.trim())),
+        }
+    }
+
     pub fn listen_port(&self) -> Result<i64, String> {
         let path = "/api/v2/app/preferences";
-        let body = self.get(path).call().map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))?;
-        let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| format!("{} did not answer JSON", path))?;
-        v.get("listen_port").and_then(|p| p.as_i64()).ok_or_else(|| format!("{} has no listen_port", path))
+        self.get_json(path)?.get("listen_port").and_then(|p| p.as_i64()).ok_or_else(|| format!("{} has no listen_port", path))
+    }
+
+    /// The ID of the adapter qBittorrent is bound to, such as `iftype53_32768`; empty for
+    /// "Any interface". The name qBittorrent saved beside it can be stale, so it isn't read.
+    pub fn bound_interface(&self) -> Result<String, String> {
+        let path = "/api/v2/app/preferences";
+        self.get_json(path)?
+            .get("current_network_interface")
+            .and_then(|p| p.as_str())
+            .map(|p| p.to_string())
+            .ok_or_else(|| format!("{} has no current_network_interface", path))
+    }
+
+    /// The adapters qBittorrent can bind to, as it names and identifies them now.
+    pub fn interfaces(&self) -> Result<Vec<Iface>, String> {
+        let path = "/api/v2/app/networkInterfaceList";
+        let v = self.get_json(path)?;
+        let list = v.as_array().ok_or_else(|| format!("{} did not answer a list", path))?;
+        Ok(list
+            .iter()
+            .filter_map(|i| Some(Iface { name: i.get("name")?.as_str()?.to_string(), value: i.get("value")?.as_str()?.to_string() }))
+            .collect())
+    }
+
+    /// Binds qBittorrent to the adapter with this ID. It takes effect without a restart.
+    pub fn set_interface(&self, value: &str) -> Result<(), String> {
+        let path = "/api/v2/app/setPreferences";
+        let json = serde_json::json!({ "current_network_interface": value }).to_string();
+        self.post(path).send_form(&[("json", &json)]).map_err(|e| describe(path, e))?;
+        Ok(())
     }
 
     /// Sets the port, and turns off the random port and UPnP, which would change it again.

@@ -20,6 +20,10 @@ impl Summary {
         let state = super::super::look(&s.outcome);
         let (title, hint) = match &s.outcome {
             None => ("Starting", "Reading the VPN and checking for a forwarded port.".into()),
+            Some(o) if o.ok() && s.rebound.is_some() => {
+                let r = s.rebound.as_ref().expect("checked above");
+                ("Adapter fixed", format!("qBittorrent was bound to {}. It now uses {}.", r.from, r.to))
+            }
             Some(Outcome::Updated { from, .. }) => {
                 ("Port updated", format!("qBittorrent switched from port {from} to the forwarded port."))
             }
@@ -33,6 +37,9 @@ impl Summary {
             Some(Outcome::Waiting(_)) => ("Waiting for VPN", "Connect Proton VPN. Port Sync will check again automatically.".into()),
             Some(Outcome::Problem(m)) if m == sync::LOGIN_REJECTED => {
                 ("Login rejected", "Check the Web UI login. Port Sync waits up to 30 minutes before retrying.".into())
+            }
+            Some(Outcome::Problem(m)) if m.starts_with(sync::IFACE_FAILED) => {
+                ("Needs attention", "Choose the VPN adapter in qBittorrent under Options, Advanced, Network interface.".into())
             }
             Some(Outcome::Problem(m)) if m.starts_with("password file missing") || m.starts_with("can't decrypt") => {
                 ("Password needed", "Run setup with your Windows account to save the Web UI password.".into())
@@ -71,12 +78,14 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::Rebound;
     fn sample(o: Outcome) -> Summary {
         Summary::new(&Status {
             outcome: Some(o),
             checked: "13:45:21".into(),
             proton: None,
             qbit: Some(46001),
+            rebound: None,
             settings: Default::default(),
         })
     }
@@ -87,6 +96,7 @@ mod tests {
             checked: "13:45:21".into(),
             proton: None,
             qbit: None,
+            rebound: None,
             settings: Default::default(),
         });
         let report = waiting.spoken();
@@ -113,5 +123,26 @@ mod tests {
         let fresh = sample(Outcome::Updated { from: 46000, to: 46001 });
         assert_eq!(fresh.caption, "Listening port");
         assert!(fresh.spoken().contains("46000"));
+    }
+    #[test]
+    fn an_adapter_fix_is_named() {
+        let view = Summary::new(&Status {
+            outcome: Some(Outcome::InSync { port: 46710 }),
+            checked: "14:32:12".into(),
+            proton: Some(46710),
+            qbit: Some(46710),
+            rebound: Some(Rebound { from: "wt0".into(), to: "ProTUN".into() }),
+            settings: Default::default(),
+        });
+        assert_eq!(view.state, Look::InSync);
+        assert_eq!(view.title, "Adapter fixed");
+        assert_eq!(view.hint, "qBittorrent was bound to wt0. It now uses ProTUN.");
+    }
+    #[test]
+    fn a_refused_adapter_change_says_where_to_fix_it() {
+        let view = sample(Outcome::Problem("failed to set network interface (qBittorrent still bound to wt0)".into()));
+        assert_eq!(view.state, Look::Problem);
+        assert_eq!(view.title, "Needs attention");
+        assert!(view.hint.contains("Network interface"), "{}", view.hint);
     }
 }

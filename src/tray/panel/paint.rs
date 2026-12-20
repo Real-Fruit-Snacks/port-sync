@@ -290,10 +290,17 @@ unsafe fn report(dc: HDC, s: &view::Summary, p: &Palette, hc: bool) {
     text(dc, rect(22, 228, 496, 30), &s.cycle, Face::Mono, 12, p.muted, LINE | DT_CENTER);
 }
 
-unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool) {
+unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool, st: &super::Status) {
     let id = item.CtlID as usize;
-    let Some((_, base)) = ACTIONS.iter().find(|(n, _)| *n == id) else {
-        return;
+    let caption = if id == ID_ADAPTER {
+        crate::tray::picker::label(&st.settings.adapter)
+    } else if id == ID_AI {
+        super::ai_label(AI_ON.get()).to_string()
+    } else {
+        match ACTIONS.iter().find(|(n, _)| *n == id) {
+            Some((_, base)) => label(id, base, hc).to_string(),
+            None => return,
+        }
     };
     let disabled = item.itemState & ODS_DISABLED != 0 || IsWindowEnabled(item.hwndItem) == 0;
     let primary = id == ID_SYNC;
@@ -334,7 +341,20 @@ unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool) {
     if pressed {
         OffsetRect(&mut r, 0, px(1));
     }
-    text(dc, r, label(id, base, hc), Face::Bold, 15, fg, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    if id == ID_ADAPTER {
+        // A chevron at the right edge says the button opens a list.
+        let (cx, cy) = (r.right - px(20), (r.top + r.bottom) / 2);
+        let pen = CreatePen(PS_SOLID, px(2), fg);
+        let old = SelectObject(dc, pen);
+        MoveToEx(dc, cx - px(5), cy - px(2), null_mut());
+        LineTo(dc, cx, cy + px(3));
+        LineTo(dc, cx + px(5), cy - px(2));
+        SelectObject(dc, old);
+        DeleteObject(pen);
+        r.right -= px(28);
+        r.left += px(12);
+    }
+    text(dc, r, &caption, Face::Bold, 15, fg, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
 pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {
@@ -353,7 +373,7 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {
     if item.CtlID as usize == ID_REPORT {
         report(dc, &view::Summary::new(st), &palette, hc);
     } else {
-        button(dc, item, &palette, hc);
+        button(dc, item, &palette, hc, st);
     }
     RestoreDC(dc, saved);
     if dc == mem {

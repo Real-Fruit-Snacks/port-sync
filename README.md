@@ -31,6 +31,8 @@ Use your usual Windows account. On the first run, enter the generated password i
 - Close the status window to leave the app running in the tray.
 
 When Port Sync changes the port, it also turns off random ports and UPnP/NAT-PMP in qBittorrent.
+If qBittorrent ends up bound to another adapter, Port Sync moves it back to the VPN adapter.
+Turn on **AI access** to let an AI app check and manage torrents through MCP; see [usage](docs/USAGE.md#ai-access-mcp).
 It uses a local connection by default and collects no telemetry.
 
 ## Documentation

@@ -4,7 +4,8 @@
 use crate::config::Settings;
 use crate::log::Logger;
 use crate::{platform, proton, qbit};
-use std::time::{Duration, Instant, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// After a rejected login, try again after 30 minutes even if the password file is
 /// unchanged (qBittorrent bans an address after 5 failed logins in a row).
@@ -13,6 +14,47 @@ pub const AUTH_RETRY: Duration = Duration::from_secs(1800);
 pub const LOGIN_REJECTED: &str = "Web UI login rejected (wrong password, or address banned). Fix the password, fully quit and reopen qBittorrent; next try when the password file changes or in 30 min.";
 pub const NOT_REACHABLE: &str = "qBittorrent Web UI not reachable (not running?) - will retry";
 pub const NO_PORT: &str = "no forwarded port in the Proton VPN log yet - waiting";
+/// How the message starts when qBittorrent doesn't take the VPN adapter.
+pub const IFACE_FAILED: &str = "failed to set network interface";
+
+/// A refused login, shared through the state folder by the tray and every `--mcp` process:
+/// qBittorrent counts failed logins per address, whoever made them, and bans it after 5.
+/// The file holds the password file's time when the login was refused.
+fn refused_file(s: &Settings) -> PathBuf {
+    s.state_dir.join("login-refused.txt")
+}
+
+fn stamp_text(t: Option<SystemTime>) -> String {
+    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos().to_string()).unwrap_or_default()
+}
+
+/// Refused in the last 30 minutes, with the same password file.
+pub fn login_refused_recently(s: &Settings) -> bool {
+    let file = refused_file(s);
+    let Ok(text) = std::fs::read_to_string(&file) else { return false };
+    let recent = crate::config::modified(&file).and_then(|t| t.elapsed().ok()).is_some_and(|age| age < AUTH_RETRY);
+    recent && text.trim() == stamp_text(crate::config::modified(&s.pass_file()))
+}
+
+pub fn note_login_refused(s: &Settings) {
+    let _ = std::fs::write(refused_file(s), stamp_text(crate::config::modified(&s.pass_file())));
+}
+
+pub fn clear_login_refused(s: &Settings) {
+    let file = refused_file(s);
+    if file.exists() {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// qBittorrent was bound to another adapter, and this cycle moved it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rebound {
+    /// The adapter it was on: its name, or qBittorrent's ID when no adapter has that ID now.
+    pub from: String,
+    /// The VPN adapter, named as qBittorrent lists it.
+    pub to: String,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -42,6 +84,17 @@ pub struct Syncer {
     /// What the last cycle saw, for the tray.
     pub proton_port: Option<u32>,
     pub qbit_port: Option<i64>,
+    /// Set in the cycle that moved qBittorrent back to the VPN adapter.
+    pub rebound: Option<Rebound>,
+    /// Is the named adapter up? The tests stand in for Windows here.
+    pub adapter_up: fn(&str) -> bool,
+    /// The adapter just picked in the status window: bind qBittorrent to it even from "Any
+    /// interface", which is otherwise left alone. Kept until qBittorrent is on it, so a failed
+    /// check tries again; dropped when the adapter in use is no longer the one picked.
+    pub pick: Option<String>,
+    /// The last network interface message logged, so a repeating one is logged once. It can't
+    /// share `log.last_note`: the port check clears that whenever the port is right.
+    iface_note: String,
 }
 
 impl Syncer {
@@ -56,6 +109,10 @@ impl Syncer {
             auth_failed_at: None,
             proton_port: None,
             qbit_port: None,
+            rebound: None,
+            adapter_up: platform::adapter_up,
+            pick: None,
+            iface_note: String::new(),
         }
     }
 
@@ -67,6 +124,25 @@ impl Syncer {
         self.last_check = None;
     }
 
+    /// The adapter was picked in the status window and config.json, reloaded, says so: log it,
+    /// and bind qBittorrent to it at the next check, even from "Any interface". A `--adapter`
+    /// the tray was started with still wins over config.json, so then the pick changes nothing.
+    #[cfg_attr(not(windows), allow(dead_code))] // the tray only
+    pub fn picked(&mut self, adapter: &str) {
+        self.pick = None;
+        if !adapter.eq_ignore_ascii_case(&self.settings.adapter) {
+            let saved = if adapter.is_empty() { "adapter cleared".to_string() } else { format!("adapter set to {}", adapter) };
+            let used = if self.settings.adapter.is_empty() { "\"\"" } else { &self.settings.adapter };
+            self.log.line(&format!("{} in config.json, but the tray was started with --adapter {}, which still applies", saved, used));
+        } else if adapter.is_empty() {
+            self.log.line("adapter cleared: no VPN wait, no binding check");
+        } else {
+            self.log.line(&format!("adapter set to {}", adapter));
+            self.pick = Some(adapter.to_string());
+        }
+        self.force_check();
+    }
+
     /// Make the next cycle ask qBittorrent even if Proton's port hasn't changed.
     #[cfg_attr(not(windows), allow(dead_code))] // the tray only
     pub fn force_check(&mut self) {
@@ -75,6 +151,7 @@ impl Syncer {
 
     /// One cycle. Errors become a logged `error: ...` line, as 2.x's loop did.
     pub fn cycle(&mut self) -> Outcome {
+        self.rebound = None;
         match self.sync_port() {
             Ok(o) => o,
             Err(e) => {
@@ -86,7 +163,7 @@ impl Syncer {
     }
 
     fn sync_port(&mut self) -> Result<Outcome, String> {
-        if !platform::adapter_up(&self.settings.adapter) {
+        if !(self.adapter_up)(&self.settings.adapter) {
             let m = format!("VPN adapter '{}' is not up - waiting", self.settings.adapter);
             self.log.note(&m);
             self.proton_port = None;
@@ -125,6 +202,7 @@ impl Syncer {
             Err(qbit::LoginError::Rejected) => {
                 self.auth_failed_for = stamp;
                 self.auth_failed_at = Some(Instant::now());
+                note_login_refused(&self.settings);
                 self.log.line(LOGIN_REJECTED);
                 return Ok(Outcome::Problem(LOGIN_REJECTED.into()));
             }
@@ -136,9 +214,83 @@ impl Syncer {
             }
         };
         self.auth_failed_for = None;
-        let result = self.set_if_needed(&session, port);
+        clear_login_refused(&self.settings);
+        let mut result = self.set_if_needed(&session, port);
+        if matches!(&result, Ok(o) if o.ok()) {
+            if let Err(m) = self.keep_on_adapter(&session) {
+                // Look again at the next cycle rather than after recheck_sec.
+                self.last_check = None;
+                result = Ok(Outcome::Problem(m));
+            }
+        }
         session.logout();
         result
+    }
+
+    /// Windows numbers tunnel adapters in the order they come up, and qBittorrent saves the
+    /// number. When another tunnel comes up first it takes the number, and qBittorrent follows
+    /// it there. Put qBittorrent back on `settings.adapter`. "Any interface", an empty `adapter`
+    /// or a check that can't be made change nothing; Err is the message when qBittorrent
+    /// doesn't take the adapter.
+    fn keep_on_adapter(&mut self, session: &qbit::Session) -> Result<(), String> {
+        // A pick counts only while the adapter in use is the one picked.
+        if self.pick.as_ref().is_some_and(|p| !p.eq_ignore_ascii_case(&self.settings.adapter)) {
+            self.pick = None;
+        }
+        if self.settings.adapter.is_empty() {
+            return Ok(());
+        }
+        let current = match session.bound_interface() {
+            Ok(c) => c,
+            Err(e) => {
+                self.note_iface(&format!("binding not checked: {}", e));
+                return Ok(());
+            }
+        };
+        if current.is_empty() && self.pick.is_none() {
+            self.iface_note.clear();
+            return Ok(());
+        }
+        let list = match session.interfaces() {
+            Ok(l) => l,
+            Err(e) => {
+                self.note_iface(&format!("binding not checked: {}", e));
+                return Ok(());
+            }
+        };
+        let want = self.settings.adapter.to_lowercase();
+        let Some(target) = list.iter().find(|i| i.name.to_lowercase() == want) else {
+            let m = format!("adapter '{}' is not in qBittorrent's interface list - binding not checked", self.settings.adapter);
+            self.note_iface(&m);
+            return Ok(());
+        };
+        if target.value == current {
+            self.iface_note.clear();
+            self.pick = None;
+            return Ok(());
+        }
+        let name_of = |id: &str| qbit::iface_name(&list, id);
+        let from = name_of(&current);
+        let failed = match session.set_interface(&target.value).and_then(|_| session.bound_interface()) {
+            Ok(after) if after == target.value => {
+                self.log.line(&format!("network interface fixed: {} -> {}", from, target.name));
+                self.iface_note.clear();
+                self.pick = None;
+                self.rebound = Some(Rebound { from, to: target.name.clone() });
+                return Ok(());
+            }
+            Ok(after) => format!("{} (qBittorrent still bound to {})", IFACE_FAILED, name_of(&after)),
+            Err(e) => format!("{} ({})", IFACE_FAILED, e),
+        };
+        self.note_iface(&failed);
+        Err(failed)
+    }
+
+    fn note_iface(&mut self, message: &str) {
+        if message != self.iface_note {
+            self.log.line(message);
+            self.iface_note = message.to_string();
+        }
     }
 
     fn set_if_needed(&mut self, session: &qbit::Session, port: u32) -> Result<Outcome, String> {

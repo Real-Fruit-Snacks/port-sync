@@ -18,6 +18,8 @@ Click the tray icon or launch Port Sync again to see the two ports. A dash means
 
 **Sync now** checks the current port without waiting for the next scheduled check. A rejected login still has a retry delay. **Copy port** becomes available when Proton VPN has a forwarded port. **Open Web UI** launches the configured address in your browser. **Edit settings** and **Open log** use Notepad.
 
+**VPN adapter** shows the adapter Port Sync waits for and keeps qBittorrent on. Click it, or press Enter on it, to pick from the connected adapters. A pick is saved to `config.json` and checked straight away, and qBittorrent is bound to the new adapter even if it was set to **Any interface**. If qBittorrent is closed or does not take the adapter, Port Sync tries again at each check until it does. **No adapter** turns off both the wait and the binding check. When the tray was started with `--adapter`, that option still applies and the log says so.
+
 The status window starts in dark mode. The theme switch applies until you quit. Windows contrast themes take priority. Use Tab and Shift+Tab to move between actions, then Enter or Space to activate one. Escape or the close button hides the window. Right-click the icon for **Start at sign-in** or **Quit**.
 
 ## What it writes to `sync.log`
@@ -30,6 +32,12 @@ For example, a reconnect can change the port from 49160 to 48213.
 
 On a mismatch, Port Sync requests the new `listen_port` with `random_port` and `upnp` set to `false`. It reads the port back before reporting success. A matching port requires no write.
 
+The same check confirms that qBittorrent is still bound to the `adapter` you configured. qBittorrent saves the adapter as a Windows number, not a name. When another tunnel comes up first, such as NetBird, Windows can give that number to it, and qBittorrent follows the number. Port Sync binds qBittorrent to `adapter` again and reads it back. When qBittorrent is set to **Any interface**, Port Sync leaves it alone, unless you have just picked an adapter in the status window.
+
+```text
+2026-12-20 14:33:02 [port-sync] network interface fixed: wt0 -> ProtonVPN
+```
+
 | Log text | What to check |
 | --- | --- |
 | `listening port already correct` | The ports match |
@@ -38,6 +46,11 @@ On a mismatch, Port Sync requests the new `listen_port` with `random_port` and `
 | `qBittorrent Web UI not reachable` | Open qBittorrent and check its Web UI address |
 | `Web UI login rejected` | Check the username and password. Port Sync waits for the saved password file to change or 30 minutes to pass |
 | `failed to set port` | Compare the port reported by qBittorrent with Proton VPN and check for other tools changing it |
+| `network interface fixed` | qBittorrent was bound to another adapter. Port Sync moved it back to `adapter` |
+| `failed to set network interface` | In qBittorrent, choose the VPN adapter under **Tools → Options → Advanced → Network interface** |
+| `binding not checked` | Check that `adapter` matches a name in qBittorrent's **Network interface** list |
+| `mcp: …` | An AI app changed something through [AI access](#ai-access-mcp). Turn AI access off to stop it |
+| `AI access turned on` or `off` | The switch in the status window or the tray menu changed |
 
 Repeated waiting messages are suppressed. The app rotates the log to `sync.log.1` once the active file exceeds 1 MB. Remove usernames, paths and network details before sharing an excerpt.
 
@@ -52,21 +65,57 @@ $app = "$env:LOCALAPPDATA\port-sync\port-sync.exe"
 Get-Content "$env:LOCALAPPDATA\port-sync\sync.log" -Wait -Tail 20
 ```
 
-Press Ctrl+C to stop watching the log. A one-time sync exits with `0` for a match or successful update, `1` for waiting or failed, and `2` for invalid arguments. `--help` lists options. `--quit` stops the tray app without uninstalling it.
+Press Ctrl+C to stop watching the log. A one-time sync exits with `0` for a match or successful update, `1` for waiting or failed, and `2` for invalid arguments. `--help` lists options. `--quit` stops the tray app without uninstalling it. `--mcp` is for AI apps; see the next section.
+
+## AI access (MCP)
+
+Port Sync can let an AI app such as Claude Code or Claude Desktop look at qBittorrent and do everyday management through MCP. It is off until you turn it on. Click **AI access: Off** in the status window, or choose **AI access** in the tray menu. Turning it off refuses the next tool call at once, without restarting the AI app.
+
+The AI app starts `port-sync.exe --mcp` itself and talks to it over a pipe. Nothing listens on a network port. For each call, Port Sync logs in to qBittorrent with its saved password and logs out again, so the AI never sees the password.
+
+Add it to Claude Code for every folder:
+
+```powershell
+claude mcp add --scope user port-sync -- "$env:LOCALAPPDATA\port-sync\port-sync.exe" --mcp
+```
+
+For Claude Desktop, open **Settings → Developer → Edit Config** and add this to `claude_desktop_config.json`, with your Windows user name:
+
+```json
+{
+  "mcpServers": {
+    "port-sync": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\port-sync\\port-sync.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+| Tool | What it does |
+| --- | --- |
+| `status` | The forwarded port, the listening port, the adapter qBittorrent is bound to, its connection, DHT nodes and speeds |
+| `list_torrents` | Torrents, newest first, up to 200, with an optional state filter |
+| `torrent_details` | One torrent's save path, trackers and their messages, files and peer counts |
+| `add_torrent` | Adds a magnet, http or https link to qBittorrent's default folder |
+| `pause`, `resume`, `recheck`, `reannounce` | Act on torrents by hash, or on all of them |
+
+No tool removes torrents, deletes files or changes settings. Each change is logged to `sync.log` on a line that starts with `mcp:`, such as `mcp: paused Big Buck Bunny`. An added link is logged by its name or its host, never in full, because a link can hold a tracker passkey. For the same reason, `torrent_details` shows each tracker's address without its path. Once qBittorrent refuses the saved password, AI apps stop logging in until the password file changes or 30 minutes pass, so they don't add to the failed logins that get an address banned.
 
 ## Settings
 
-Use **Edit settings** and save `config.json`. The worker checks for changes on the next cycle. You only need the settings that differ from the defaults. Command-line options take precedence over the file.
+Use **Edit settings** and save `config.json`, or pick the adapter in the status window. The worker checks for changes on the next cycle. You only need the settings that differ from the defaults. Command-line options take precedence over the file.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `qbitUrl` | `http://127.0.0.1:8080` | Local Web UI address |
 | `qbitUser` | `admin` | Web UI username |
 | `protonLogs` | `%LOCALAPPDATA%\Proton\Proton VPN\Logs` | Folder containing `client-logs.txt` |
-| `adapter` | `ProtonVPN` | Windows adapter to check before reading the log |
+| `adapter` | `ProtonVPN` | The VPN adapter. Port Sync waits for it before reading the log and keeps qBittorrent bound to it. `""` turns off both |
 | `intervalSec` | `15` | Seconds between VPN log checks |
 | `recheckSec` | `60` | Seconds between Web UI checks when the forwarded port stays the same |
 | `notifications` | `true` | Automatic notifications for changes and problems |
+| `mcp` | `false` | [AI access](#ai-access-mcp) for `port-sync --mcp`. The status window and the tray menu switch it |
 
 For example, if Windows lists your VPN adapter as `ProtonVPN TUN`, set its exact name.
 
