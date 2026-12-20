@@ -18,10 +18,12 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const WIDTH: i32 = 540;
-const HEIGHT: i32 = 386;
+const HEIGHT: i32 = 438;
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const ID_REPORT: usize = 50;
 const ID_THEME: usize = 51;
+const ID_ADAPTER: usize = 52;
+const ID_AI: usize = 53;
 const ACTIONS: [(usize, &str); 6] = [
     (ID_SYNC, "Sync now"),
     (ID_COPY, "Copy port"),
@@ -37,6 +39,8 @@ thread_local! {
     static LIGHT: Cell<bool> = const { Cell::new(false) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static COPIED: Cell<Option<u32>> = const { Cell::new(None) };
+    /// AI access as config.json said at the last refresh, for painting the switch.
+    static AI_ON: Cell<bool> = const { Cell::new(false) };
     static HOVER: Cell<HWND> = const { Cell::new(null_mut()) };
     static DPI: Cell<i32> = const { Cell::new(96) };
 }
@@ -158,7 +162,8 @@ unsafe fn create() -> HWND {
         return h;
     }
     WINDOW.set(h);
-    for (id, label) in [(ID_REPORT, "Port status")].into_iter().chain(ACTIONS) {
+    // The picker comes before the actions, so it is first in the tab order as on screen.
+    for (id, label) in [(ID_REPORT, "Port status"), (ID_ADAPTER, "VPN adapter"), (ID_AI, "AI access")].into_iter().chain(ACTIONS) {
         const SS_OWNERDRAW: u32 = 13;
         let (kind, style) = if id == ID_REPORT { ("STATIC", SS_OWNERDRAW) } else { ("BUTTON", WS_TABSTOP | BS_OWNERDRAW as u32) };
         let child = CreateWindowExW(
@@ -214,10 +219,22 @@ unsafe fn fit(hwnd: HWND, dpi: u32, origin: Option<RECT>) {
 
 unsafe fn layout(hwnd: HWND) {
     MoveWindow(GetDlgItem(hwnd, ID_REPORT as i32), 0, 0, px(WIDTH), px(262), 1);
+    // The picker spans two columns; the third is kept for the AI access switch.
+    MoveWindow(GetDlgItem(hwnd, ID_ADAPTER as i32), px(22), px(266), px(350) - px(22), px(44), 1);
+    MoveWindow(GetDlgItem(hwnd, ID_AI as i32), px(358), px(266), px(518) - px(358), px(44), 1);
     for (i, (id, _)) in ACTIONS.iter().enumerate() {
         let x = 22 + (i as i32 % 3) * 168;
-        let y = 266 + (i as i32 / 3) * 52;
+        let y = 318 + (i as i32 / 3) * 52;
         MoveWindow(GetDlgItem(hwnd, *id as i32), px(x), px(y), px(x + 160) - px(x), px(44), 1);
+    }
+}
+
+/// The AI access switch's caption.
+pub(super) fn ai_label(on: bool) -> &'static str {
+    if on {
+        "AI access: On"
+    } else {
+        "AI access: Off"
     }
 }
 
@@ -242,6 +259,19 @@ unsafe fn refresh(hwnd: HWND) {
     let text = view::Summary::new(&st).spoken();
     SetWindowTextW(report, w(&text).as_ptr());
     InvalidateRect(report, null(), 0);
+    let picker = GetDlgItem(hwnd, ID_ADAPTER as i32);
+    SetWindowTextW(picker, w(&super::picker::label(&st.settings.adapter)).as_ptr());
+    InvalidateRect(picker, null(), 0);
+    // Only when it changed, so a screen reader on the switch isn't told its name every cycle.
+    let switch = GetDlgItem(hwnd, ID_AI as i32);
+    AI_ON.set(crate::config::mcp_on(&st.settings));
+    let text = w(ai_label(AI_ON.get()));
+    let mut old = [0u16; 32];
+    GetWindowTextW(switch, old.as_mut_ptr(), old.len() as i32);
+    if !old.starts_with(&text) {
+        SetWindowTextW(switch, text.as_ptr());
+    }
+    InvalidateRect(switch, null(), 0);
     for (id, name) in ACTIONS {
         let child = GetDlgItem(hwnd, id as i32);
         let enabled = match id {
@@ -288,9 +318,31 @@ unsafe fn act(hwnd: HWND, id: usize) {
             }
         }
         ID_WEBUI | ID_LOG | ID_SETTINGS => super::command(hwnd, id, &st),
+        ID_ADAPTER => pick(hwnd, &st),
+        ID_AI => super::toggle_ai(hwnd),
         _ => return,
     }
     refresh(hwnd);
+}
+
+/// The adapter menu, opened under the picker so it lines up for mouse and keyboard alike.
+unsafe fn pick(hwnd: HWND, st: &Status) {
+    let list = super::picker::items(&crate::platform::adapters(), &st.settings.adapter);
+    let menu = CreatePopupMenu();
+    for (i, item) in list.iter().enumerate() {
+        if i + 1 == list.len() {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        }
+        let flags = MF_STRING | if item.checked { MF_CHECKED } else { 0 };
+        AppendMenuW(menu, flags, i + 1, w(&item.label).as_ptr());
+    }
+    let mut r: RECT = zeroed();
+    GetWindowRect(GetDlgItem(hwnd, ID_ADAPTER as i32), &mut r);
+    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom, 0, hwnd, null());
+    DestroyMenu(menu);
+    if let Some(item) = (cmd as usize).checked_sub(1).and_then(|i| list.get(i)) {
+        super::pick_adapter(hwnd, &item.adapter);
+    }
 }
 
 unsafe extern "system" fn track(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
@@ -375,7 +427,8 @@ fn closing_status_keeps_the_tray_session_alive() {
         assert!(!h.is_null());
         let copy = GetDlgItem(h, ID_COPY as i32);
         let theme = GetDlgItem(h, ID_THEME as i32);
-        let status = Status { outcome: None, proton: None, qbit: None, checked: String::new(), settings: Default::default() };
+        let status =
+            Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings: Default::default() };
         update(status.clone());
         assert_eq!(IsWindowEnabled(copy), 0);
         update(Status { proton: Some(41325), ..status });
@@ -391,5 +444,57 @@ fn closing_status_keeps_the_tray_session_alive() {
         assert_eq!(IsWindowVisible(h), 0);
         close();
         assert_eq!(IsWindow(h), 0);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_picker_names_the_configured_adapter() {
+    unsafe {
+        let h = create();
+        assert!(!h.is_null());
+        let picker = GetDlgItem(h, ID_ADAPTER as i32);
+        assert!(!picker.is_null());
+        let text = || {
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(picker, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n as usize])
+        };
+        let settings = crate::config::Settings { adapter: "ProTUN".into(), ..Default::default() };
+        let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
+        update(status.clone());
+        assert_eq!(text(), "VPN adapter: ProTUN");
+        let mut settings = status.settings.clone();
+        settings.adapter = String::new();
+        update(Status { settings, ..status });
+        assert_eq!(text(), "VPN adapter: none");
+        close();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_ai_switch_shows_its_state() {
+    unsafe {
+        let h = create();
+        assert!(!h.is_null());
+        let switch = GetDlgItem(h, ID_AI as i32);
+        assert!(!switch.is_null());
+        let text = || {
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(switch, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n as usize])
+        };
+        // The switch shows config.json, not the worker's snapshot, which can lag a click.
+        let t = crate::testkit::TempDir::new("panel-ai");
+        let settings = crate::config::Settings { state_dir: t.state(), mcp: true, ..Default::default() };
+        let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
+        update(status.clone());
+        assert_eq!(text(), "AI access: Off", "config.json doesn't turn it on");
+        std::fs::write(t.state().join("config.json"), r#"{"mcp": true}"#).unwrap();
+        update(status);
+        assert_eq!(text(), "AI access: On");
+        assert_eq!(ai_label(false), "AI access: Off");
+        close();
     }
 }

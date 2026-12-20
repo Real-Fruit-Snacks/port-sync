@@ -7,6 +7,7 @@
 
 mod config;
 mod log;
+mod mcp;
 mod platform;
 mod proton;
 mod qbit;
@@ -75,6 +76,10 @@ fn main() {
         attach_console();
         print!("{}", config::HELP);
         return;
+    }
+    // Before --once and the tray: an AI app starts this with pipes, and stdout is its protocol.
+    if args.mcp {
+        std::process::exit(mcp::serve(&args));
     }
     if args.once {
         attach_console();

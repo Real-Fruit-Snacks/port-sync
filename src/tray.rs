@@ -3,9 +3,10 @@
 //! notification says when the port changes or something needs fixing.
 
 mod panel;
+mod picker;
 
 use crate::config::{self, Args, Settings};
-use crate::sync::{self, Outcome, Syncer};
+use crate::sync::{self, Outcome, Rebound, Syncer};
 use crate::winutil::{self, copy_w, w, Look};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -38,6 +39,7 @@ const ID_LOG: usize = 20;
 const ID_SETTINGS: usize = 21;
 const ID_STARTUP: usize = 30;
 const ID_QUIT: usize = 31;
+const ID_MCP: usize = 32;
 
 // ---------------------------------------------------------------------------
 // The worker: the sync loop, on its own thread
@@ -48,6 +50,8 @@ struct Control {
     wake: bool,
     force: bool,
     quit: bool,
+    /// An adapter picked in the status window, already saved to config.json.
+    picked: Option<String>,
 }
 
 #[derive(Clone)]
@@ -56,6 +60,8 @@ struct Status {
     outcome: Option<Outcome>,
     proton: Option<u32>,
     qbit: Option<i64>,
+    /// The cycle moved qBittorrent back to the VPN adapter.
+    rebound: Option<Rebound>,
     settings: Settings,
 }
 
@@ -88,29 +94,31 @@ fn worker(shared: Arc<Shared>, args: Args) {
     s.log.line(&format!("port-sync {} watching {}", crate::VERSION, s.settings.proton_logs.display()));
     let mut stamp = config::modified(&s.settings.config_path());
     loop {
-        // config.json edited from the menu (or by hand): pick it up at the next cycle.
+        // Taken before the reload: the picker saves config.json first, so a pick taken here is
+        // always on disk for the reload below.
+        let (force, picked) = {
+            let mut c = shared.control.lock().unwrap();
+            (std::mem::take(&mut c.force), c.picked.take())
+        };
+        // config.json edited from the menu (or by hand): pick it up at the next cycle. A pick is
+        // always reloaded for, whatever the file's time says, so it is checked against the file.
         let now = config::modified(&s.settings.config_path());
-        if now != stamp {
+        if now != stamp || picked.is_some() {
             stamp = now;
             let (fresh, problems) = config::resolve(&args);
             for p in &problems {
                 s.log.line(p);
             }
-            if fresh != s.settings {
-                s.log.line(&format!(
-                    "settings changed: Web UI {} as {}, adapter '{}', Proton logs {}, every {} s",
-                    fresh.qbit_url,
-                    fresh.qbit_user,
-                    fresh.adapter,
-                    fresh.proton_logs.display(),
-                    fresh.interval_sec
-                ));
+            if let Some(line) = settings_change(&s.settings, &fresh) {
+                s.log.line(&line);
                 s.reconfigure(fresh);
             }
         }
-        let force = std::mem::take(&mut shared.control.lock().unwrap().force);
         if force {
             s.force_check();
+        }
+        if let Some(name) = picked {
+            s.picked(&name);
         }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.cycle()))
             .unwrap_or_else(|_| Outcome::Problem("error: port-sync hit a bug; it will try again".into()));
@@ -119,6 +127,7 @@ fn worker(shared: Arc<Shared>, args: Args) {
             outcome: Some(outcome),
             proton: s.proton_port,
             qbit: s.qbit_port,
+            rebound: s.rebound.clone(),
             settings: s.settings.clone(),
         };
         post(WM_STATUS);
@@ -166,6 +175,26 @@ fn headline(o: &Option<Outcome>) -> String {
             let first = m.split(". ").next().unwrap_or(m);
             first.trim_end_matches('.').to_string()
         }
+    }
+}
+
+/// The notification for a change the last cycle made, as (title, body): qBittorrent moved
+/// back to the VPN adapter, a new listening port, or both.
+fn change_notice(o: &Option<Outcome>, r: &Option<Rebound>) -> Option<(String, String)> {
+    let port = match o {
+        Some(Outcome::Updated { from, to }) => Some(format!("Proton VPN changed the forwarded port from {} to {}.", from, to)),
+        _ => None,
+    };
+    match (r, o) {
+        (Some(r), Some(o)) if o.ok() => {
+            let body = match port {
+                Some(p) => format!("It was bound to {}. {}", r.from, p),
+                None => format!("It was bound to {}.", r.from),
+            };
+            Some((format!("qBittorrent now uses {}", r.to), body))
+        }
+        (_, Some(Outcome::Updated { to, .. })) => Some((format!("qBittorrent now listens on {}", to), port?)),
+        _ => None,
     }
 }
 
@@ -265,21 +294,16 @@ fn on_status(t: &mut Tray) {
     update_icon(t, look(&st.outcome), &tooltip(&st));
     let allowed = st.settings.notifications;
     let mut said = false;
-    match &st.outcome {
-        Some(Outcome::Updated { from, to }) => {
+    match (change_notice(&st.outcome, &st.rebound), &st.outcome) {
+        (Some((title, body)), _) => {
             t.told = None;
             if allowed {
-                notify(
-                    t,
-                    &format!("qBittorrent now listens on {}", to),
-                    &format!("Proton VPN changed the forwarded port from {} to {}.", from, to),
-                    false,
-                );
+                notify(t, &title, &body, false);
                 said = true;
             }
         }
-        Some(Outcome::InSync { .. }) => t.told = None,
-        Some(Outcome::Problem(m)) if t.told.as_deref() != Some(m.as_str()) => {
+        (None, Some(Outcome::InSync { .. })) => t.told = None,
+        (None, Some(Outcome::Problem(m))) if t.told.as_deref() != Some(m.as_str()) => {
             t.told = Some(m.clone());
             if allowed {
                 notify(t, "Port Sync needs attention", m, true);
@@ -294,6 +318,28 @@ fn on_status(t: &mut Tray) {
     }
     t.manual = false;
     t.greet = false;
+}
+
+/// The log line for a config.json reload, or None when nothing changed.
+fn settings_change(old: &config::Settings, new: &config::Settings) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    if (config::Settings { mcp: old.mcp, ..new.clone() }) == *old {
+        return Some(if new.mcp { "AI access turned on" } else { "AI access turned off" }.to_string());
+    }
+    let mut line = format!(
+        "settings changed: Web UI {} as {}, adapter '{}', Proton logs {}, every {} s",
+        new.qbit_url,
+        new.qbit_user,
+        new.adapter,
+        new.proton_logs.display(),
+        new.interval_sec
+    );
+    if new.mcp != old.mcp {
+        line.push_str(if new.mcp { ", AI access on" } else { ", AI access off" });
+    }
+    Some(line)
 }
 
 fn wake(shared: &Shared, force: bool) {
@@ -348,6 +394,7 @@ fn show_menu(hwnd: HWND) {
         add(ID_LOG, "Open log", 0);
         add(ID_SETTINGS, "Edit settings", 0);
         sep();
+        add(ID_MCP, "AI access", if config::mcp_on(&st.settings) { MF_CHECKED } else { 0 });
         add(ID_STARTUP, "Start at sign-in", if winutil::startup_enabled() { MF_CHECKED } else { 0 });
         add(ID_QUIT, "Quit", 0);
         let mut pt = POINT { x: 0, y: 0 };
@@ -359,6 +406,46 @@ fn show_menu(hwnd: HWND) {
         if cmd != 0 {
             command(hwnd, cmd as usize, &st);
         }
+    }
+}
+
+/// Whether a choice made in the status window or the menu was saved to config.json. When it
+/// wasn't, says so, and opens a config.json that isn't valid JSON in Notepad to be fixed.
+fn saved(hwnd: HWND, st: &Status, what: &str, result: Result<(), String>) -> bool {
+    let Err(e) = result else { return true };
+    let invalid = e == "config.json is not valid JSON";
+    let text = if invalid {
+        format!("Could not save {}: config.json is not valid JSON. Fix it in Notepad, then try again.", what)
+    } else {
+        format!("Could not save {}: {}.", what, e)
+    };
+    let (t, c) = (w(&text), w("Port Sync"));
+    unsafe {
+        MessageBoxW(hwnd, t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING);
+    }
+    if invalid {
+        open_in_notepad(&st.settings.config_path());
+    }
+    false
+}
+
+/// Saves an adapter picked in the status window and has the worker sync with it at once.
+fn pick_adapter(hwnd: HWND, name: &str) {
+    let Some(st) = with_tray(|t| status(t)) else { return };
+    if saved(hwnd, &st, "the adapter", config::set_key(&st.settings, "adapter", serde_json::json!(name))) {
+        with_tray(|t| {
+            t.shared.control.lock().unwrap().picked = Some(name.to_string());
+            wake(&t.shared, true);
+        });
+    }
+}
+
+/// Turns AI access on or off, from what config.json says now. `--mcp` reads the switch at
+/// every call; the status window and the menu read the file too, so they show it at once.
+fn toggle_ai(hwnd: HWND) {
+    let Some(st) = with_tray(|t| status(t)) else { return };
+    if saved(hwnd, &st, "AI access", config::toggle_mcp(&st.settings).map(|_| ())) {
+        with_tray(|t| wake(&t.shared, false));
     }
 }
 
@@ -406,6 +493,7 @@ fn command(hwnd: HWND, id: usize, st: &Status) {
                 failed(hwnd, "open the settings");
             }
         }
+        ID_MCP => toggle_ai(hwnd),
         ID_STARTUP => {
             let on = !winutil::startup_enabled();
             if let Err(e) = winutil::set_startup(on) {
@@ -529,7 +617,7 @@ pub fn run(args: &Args) -> i32 {
     let shared = Arc::new(Shared {
         control: Mutex::new(Control::default()),
         cv: Condvar::new(),
-        status: Mutex::new(Status { checked: String::new(), outcome: None, proton: None, qbit: None, settings }),
+        status: Mutex::new(Status { checked: String::new(), outcome: None, proton: None, qbit: None, rebound: None, settings }),
     });
 
     unsafe {
@@ -601,4 +689,54 @@ pub fn run(args: &Args) -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::Rebound;
+
+    fn from_wt0() -> Option<Rebound> {
+        Some(Rebound { from: "wt0".into(), to: "ProTUN".into() })
+    }
+
+    fn notice(title: &str, body: &str) -> Option<(String, String)> {
+        Some((title.into(), body.into()))
+    }
+
+    #[test]
+    fn notices_name_the_adapter_and_the_port() {
+        let moved = Some(Outcome::Updated { from: 42775, to: 46710 });
+        assert_eq!(
+            change_notice(&Some(Outcome::InSync { port: 46710 }), &from_wt0()),
+            notice("qBittorrent now uses ProTUN", "It was bound to wt0.")
+        );
+        assert_eq!(
+            change_notice(&moved, &from_wt0()),
+            notice("qBittorrent now uses ProTUN", "It was bound to wt0. Proton VPN changed the forwarded port from 42775 to 46710.")
+        );
+        assert_eq!(
+            change_notice(&moved, &None),
+            notice("qBittorrent now listens on 46710", "Proton VPN changed the forwarded port from 42775 to 46710.")
+        );
+        for quiet in [Outcome::InSync { port: 46710 }, Outcome::Waiting("w".into()), Outcome::Problem("p".into())] {
+            assert_eq!(change_notice(&Some(quiet), &None), None);
+        }
+        assert_eq!(change_notice(&None, &None), None);
+    }
+
+    #[test]
+    fn settings_change_line_names_ai_access() {
+        let old = config::Settings::default();
+        let on = config::Settings { mcp: true, ..old.clone() };
+        assert_eq!(settings_change(&old, &on).as_deref(), Some("AI access turned on"));
+        assert_eq!(settings_change(&on, &old).as_deref(), Some("AI access turned off"));
+        assert_eq!(settings_change(&old, &old), None);
+        let other = config::Settings { adapter: "ProTUN".into(), ..old.clone() };
+        let line = settings_change(&old, &other).unwrap();
+        assert!(line.starts_with("settings changed: Web UI ") && line.contains("adapter 'ProTUN'"), "{}", line);
+        let both = config::Settings { mcp: true, ..other };
+        let line = settings_change(&old, &both).unwrap();
+        assert!(line.starts_with("settings changed: ") && line.ends_with(", AI access on"), "{}", line);
+    }
 }

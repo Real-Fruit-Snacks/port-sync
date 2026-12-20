@@ -2,11 +2,11 @@
 
 [Overview](../README.md) · [Settings and commands](USAGE.md) · [Troubleshooting](#troubleshooting)
 
-Port Sync reads the forwarded port from the Proton VPN Windows log and sets the listening port through qBittorrent’s Web UI. It does not establish the VPN connection, choose the network interface or test reachability from the internet.
+Port Sync reads the forwarded port from the Proton VPN Windows log and sets the listening port through qBittorrent’s Web UI. It does not establish the VPN connection or test reachability from the internet. Once you bind qBittorrent to the VPN adapter, Port Sync keeps it there.
 
 ## How the protection works
 
-Configure the VPN and the torrent client separately. The VPN handles the tunnel. The network interface setting in qBittorrent determines which adapter it uses. The Port Sync adapter check only decides whether to run a sync.
+Configure the VPN and the torrent client separately. The VPN handles the tunnel. The network interface setting in qBittorrent determines which adapter it uses. The Port Sync `adapter` setting decides when to run a sync and which adapter qBittorrent must stay on. If qBittorrent ends up bound to another adapter, Port Sync moves it back.
 
 If you use a kill switch, read [Proton’s explanation of its Windows settings](https://protonvpn.com/support/advanced-kill-switch) first. An advanced kill switch can block other network activity while disconnected. Consider how you will reconnect and sign in before enabling it.
 
@@ -110,7 +110,7 @@ Quit Port Sync from its tray menu. Compare the active port in Proton VPN with **
 
 ## Optional qBittorrent settings
 
-Use the normal Connection and Speed settings for your network. Keep the listening port stable across restarts. Port Sync changes `listen_port` and disables `random_port` and `upnp` when the port differs. It does not set sharing ratios, speed limits or transfer schedules.
+Use the normal Connection and Speed settings for your network. Keep the listening port stable across restarts. Port Sync changes `listen_port` and disables `random_port` and `upnp` when the port differs. It also binds qBittorrent back to `adapter` when it is bound to another adapter. It does not set sharing ratios, speed limits or transfer schedules.
 
 ## Troubleshooting
 

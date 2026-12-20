@@ -108,24 +108,34 @@ pub fn encode_password(plain: &str) -> String {
     plain.to_string()
 }
 
+/// A network adapter by its Windows name (as `Get-NetAdapter -Name` shows it), and whether it
+/// is up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Adapter {
+    pub name: String,
+    pub up: bool,
+}
+
 /// Is the adapter with this name (as `Get-NetAdapter -Name` matches it) up? An empty name
 /// skips the check.
 pub fn adapter_up(name: &str) -> bool {
     if name.is_empty() {
         return true;
     }
-    adapter_up_impl(name)
+    let want = name.to_lowercase();
+    adapters().iter().any(|a| a.up && a.name.to_lowercase() == want)
 }
 
+/// The adapters Windows knows, loopback left out, in Windows' order.
 #[cfg(windows)]
-fn adapter_up_impl(name: &str) -> bool {
+pub fn adapters() -> Vec<Adapter> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IF_TYPE_SOFTWARE_LOOPBACK,
+        IP_ADAPTER_ADDRESSES_LH,
     };
     use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
     use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
-    let want = name.to_lowercase();
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size: u32 = 32 * 1024;
     for _ in 0..4 {
@@ -137,30 +147,40 @@ fn adapter_up_impl(name: &str) -> bool {
             continue;
         }
         if r != NO_ERROR {
-            return false;
+            return Vec::new();
         }
+        let mut list = Vec::new();
         let mut p = first;
         while !p.is_null() {
             let a = unsafe { &*p };
-            if !a.FriendlyName.is_null() {
+            if !a.FriendlyName.is_null() && a.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
                 let mut n = 0;
                 while unsafe { *a.FriendlyName.add(n) } != 0 {
                     n += 1;
                 }
-                let friendly = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(a.FriendlyName, n) });
-                if friendly.to_lowercase() == want {
-                    return a.OperStatus == IfOperStatusUp;
-                }
+                let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(a.FriendlyName, n) });
+                list.push(Adapter { name, up: a.OperStatus == IfOperStatusUp });
             }
             p = a.Next;
         }
-        return false;
+        return list;
     }
-    false
+    Vec::new()
 }
 
-/// Linux (tests only): /sys/class/net/<name>/operstate.
+/// Linux (tests only): /sys/class/net, loopback left out.
 #[cfg(not(windows))]
-fn adapter_up_impl(name: &str) -> bool {
-    std::fs::read_to_string(Path::new("/sys/class/net").join(name).join("operstate")).map(|s| s.trim() == "up").unwrap_or(false)
+pub fn adapters() -> Vec<Adapter> {
+    let Ok(dir) = std::fs::read_dir("/sys/class/net") else { return Vec::new() };
+    let mut list: Vec<Adapter> = dir
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "lo")
+        .map(|name| {
+            let state = std::fs::read_to_string(Path::new("/sys/class/net").join(&name).join("operstate")).unwrap_or_default();
+            Adapter { up: state.trim() == "up", name }
+        })
+        .collect();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
 }

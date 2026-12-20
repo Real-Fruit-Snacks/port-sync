@@ -4,7 +4,8 @@
 #[path = "../src/testkit.rs"]
 mod testkit;
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use testkit::{FakeQbit, Style, TempDir};
 
 const EXE: &str = env!("CARGO_BIN_EXE_port-sync");
@@ -56,6 +57,7 @@ fn help_and_bad_arguments() {
     assert_eq!(code, 0);
     assert!(out.contains("--once"));
     assert!(out.contains("status window"));
+    assert!(out.contains("--mcp"), "{}", out);
     let (code, _, err) = run(&["--bogus"]);
     assert_eq!(code, 2);
     assert!(err.starts_with("[x] "));
@@ -104,4 +106,46 @@ fn once_exits_1_when_the_login_is_rejected() {
     assert_eq!(code, 1);
     assert!(out.contains("[x] Sync failed"));
     assert!(out.contains("Web UI login rejected"), "{}", out);
+}
+
+#[test]
+fn mcp_over_pipes() {
+    let t = TempDir::new("cli-mcp");
+    std::fs::write(t.state().join("config.json"), "{\"mcp\": false}").unwrap();
+    let state = t.state().display().to_string();
+    let mut child = Command::new(EXE)
+        .args(["--mcp", "--state-dir", &state])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run port-sync --mcp");
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}"#,
+        "",
+        "{bad",
+    ];
+    child.stdin.take().unwrap().write_all((input.join("\r\n") + "\r\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap().replace('\r', "");
+    let replies: Vec<serde_json::Value> =
+        stdout.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("not JSON on stdout: {:?}", l))).collect();
+    assert_eq!(replies.len(), 4, "{}", stdout);
+    for r in &replies {
+        assert_eq!(r["jsonrpc"], "2.0", "{}", r);
+    }
+    let ids: Vec<&serde_json::Value> = replies.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, [&serde_json::json!(1), &serde_json::json!(2), &serde_json::json!(3), &serde_json::Value::Null]);
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "port-sync");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert_eq!(
+        replies[2]["result"]["content"][0]["text"],
+        "AI access is off in Port Sync. Turn it on in the status window or the tray menu."
+    );
+    assert_eq!(replies[3]["error"]["code"], -32700);
 }

@@ -7,7 +7,7 @@
 use crate::config::{self, Settings};
 use crate::log::Logger;
 use crate::proton;
-use crate::sync::{Outcome, Syncer, AUTH_RETRY, LOGIN_REJECTED, NOT_REACHABLE, NO_PORT};
+use crate::sync::{Outcome, Rebound, Syncer, AUTH_RETRY, IFACE_FAILED, LOGIN_REJECTED, NOT_REACHABLE, NO_PORT};
 use crate::testkit::{FakeQbit, Style, TempDir};
 use std::io::Write;
 use std::net::TcpListener;
@@ -38,6 +38,7 @@ fn settings(t: &TempDir, url: &str) -> Settings {
         interval_sec: 15,
         recheck_sec: 60,
         notifications: true,
+        mcp: false,
     }
 }
 
@@ -296,6 +297,306 @@ fn an_http_error_after_login_is_logged_as_an_error_once() {
     }
     assert_eq!(log_lines(&s.settings).len(), 1, "logged once");
     assert_eq!(q.state.lock().unwrap().logouts, 3, "still logs out");
+}
+
+// ---------------------------------------------------------------------------
+// Keeping qBittorrent on the VPN adapter
+// ---------------------------------------------------------------------------
+
+/// The IDs the stand-in lists: Windows gave NetBird's wt0 the number ProTUN had before.
+const WT0: &str = "iftype53_32768";
+const PROTUN: &str = "iftype53_32769";
+
+/// A Syncer that keeps qBittorrent on `adapter`, taken as up, with Proton forwarding 46710.
+fn on_adapter(q: &FakeQbit, t: &TempDir, adapter: &str, listen_port: i64) -> Syncer {
+    let mut s = fresh(q, t);
+    q.set_listen_port(listen_port);
+    s.settings.adapter = adapter.into();
+    s.adapter_up = |_| true;
+    proton_log(t, &["Port pair 46710->46710"]);
+    s
+}
+
+/// What qBittorrent has saved: the interface ID, and the name it showed when it was chosen.
+fn bound(q: &FakeQbit, iface: &str, name: &str) {
+    let mut st = q.state.lock().unwrap();
+    st.interface = iface.into();
+    st.interface_name = name.into();
+}
+
+fn bound_to(q: &FakeQbit) -> String {
+    q.state.lock().unwrap().interface.clone()
+}
+
+fn fixed(from: &str, to: &str) -> Option<Rebound> {
+    Some(Rebound { from: from.into(), to: to.into() })
+}
+
+#[test]
+fn moves_qbittorrent_back_onto_the_vpn_adapter() {
+    for style in [Style::V4, Style::V5] {
+        let q = FakeQbit::start("p", 6881, style);
+        let t = TempDir::new("iface");
+        let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+        // The saved name still says ProTUN; the ID is wt0's.
+        bound(&q, WT0, "ProTUN");
+        assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+        assert_eq!(s.rebound, fixed("wt0", "ProTUN"));
+        assert_eq!(bound_to(&q), PROTUN);
+        assert!(last_log(&s.settings).ends_with("[port-sync] network interface fixed: wt0 -> ProTUN"), "{}", last_log(&s.settings));
+
+        assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+        assert_eq!(s.rebound, None, "only the cycle that fixed it says so");
+
+        // qBittorrent restarted and took wt0's ID again: the next recheck puts it back.
+        bound(&q, WT0, "ProTUN");
+        s.last_check = Some(ago(61));
+        assert!(s.cycle().ok());
+        assert_eq!(s.rebound, fixed("wt0", "ProTUN"));
+        assert_eq!(bound_to(&q), PROTUN);
+    }
+}
+
+#[test]
+fn fixes_the_adapter_and_the_port_in_one_check() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("iface-both");
+    let mut s = on_adapter(&q, &t, "ProTUN", 6881);
+    bound(&q, WT0, "ProTUN");
+    assert_eq!(s.cycle(), Outcome::Updated { from: 6881, to: 46710 });
+    assert_eq!(s.rebound, fixed("wt0", "ProTUN"));
+    let log = log_lines(&s.settings).join("\n");
+    assert!(log.contains("listening port updated: 6881 -> 46710"), "{}", log);
+    assert!(log.contains("network interface fixed: wt0 -> ProTUN"), "{}", log);
+}
+
+#[test]
+fn leaves_the_right_adapter_alone() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-right");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, PROTUN, "ProTUN");
+    assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+    assert_eq!(s.rebound, None);
+    assert_eq!(bound_to(&q), PROTUN);
+    let log = log_lines(&s.settings);
+    assert!(!log.iter().any(|l| l.contains("network interface") || l.contains("binding")), "{:?}", log);
+}
+
+#[test]
+fn leaves_any_interface_alone() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-any");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "", "");
+    assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+    assert_eq!(s.rebound, None);
+    assert_eq!(bound_to(&q), "");
+}
+
+#[test]
+fn skips_the_interface_check_without_an_adapter() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-none");
+    let mut s = on_adapter(&q, &t, "", 46710);
+    bound(&q, WT0, "ProTUN");
+    assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+    assert_eq!(s.rebound, None);
+    assert_eq!(bound_to(&q), WT0);
+}
+
+#[test]
+fn matches_the_adapter_name_case_insensitively() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-case");
+    let mut s = on_adapter(&q, &t, "protun", 46710);
+    bound(&q, WT0, "ProTUN");
+    assert!(s.cycle().ok());
+    assert_eq!(s.rebound, fixed("wt0", "ProTUN"));
+    assert_eq!(bound_to(&q), PROTUN);
+}
+
+#[test]
+fn names_an_unlisted_old_interface_by_its_id() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-gone");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "iftype53_32770", "ProTUN");
+    assert!(s.cycle().ok());
+    assert_eq!(s.rebound, fixed("iftype53_32770", "ProTUN"));
+    assert_eq!(bound_to(&q), PROTUN);
+}
+
+#[test]
+fn says_so_when_qbittorrent_keeps_the_wrong_adapter() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    q.state.lock().unwrap().iface_stuck = true;
+    let t = TempDir::new("iface-stuck");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, WT0, "ProTUN");
+    let m = "failed to set network interface (qBittorrent still bound to wt0)";
+    assert!(m.starts_with(IFACE_FAILED));
+    assert_eq!(s.cycle(), Outcome::Problem(m.into()));
+    assert_eq!(s.cycle(), Outcome::Problem(m.into()), "still a problem at the next cycle");
+    assert_eq!(q.state.lock().unwrap().logins, 2, "the next cycle checks again");
+    let log = log_lines(&s.settings);
+    assert_eq!(log.iter().filter(|l| l.ends_with(m)).count(), 1, "logged once: {:?}", log);
+}
+
+#[test]
+fn an_adapter_missing_from_qbittorrents_list_does_not_stop_the_port_sync() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    let t = TempDir::new("iface-unlisted");
+    let mut s = on_adapter(&q, &t, "ProtonVPN", 6881);
+    bound(&q, WT0, "ProTUN");
+    assert_eq!(s.cycle(), Outcome::Updated { from: 6881, to: 46710 });
+    assert_eq!(s.rebound, None);
+    assert_eq!(bound_to(&q), WT0);
+    for _ in 0..2 {
+        s.last_check = Some(ago(61));
+        assert!(s.cycle().ok());
+    }
+    let m = "adapter 'ProtonVPN' is not in qBittorrent's interface list - binding not checked";
+    let log = log_lines(&s.settings);
+    assert_eq!(log.iter().filter(|l| l.ends_with(m)).count(), 1, "logged once: {:?}", log);
+}
+
+#[test]
+fn a_picked_adapter_binds_qbittorrent_from_any_interface() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("pick-any");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "", "");
+    s.picked("ProTUN");
+    assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+    assert_eq!(s.rebound, fixed("Any interface", "ProTUN"));
+    assert_eq!(bound_to(&q), PROTUN);
+    assert_eq!(s.pick, None, "done once qBittorrent is on it");
+
+    // Set back to Any by hand afterwards: that choice is respected again.
+    bound(&q, "", "");
+    s.last_check = Some(ago(61));
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), "");
+    assert_eq!(s.rebound, None);
+}
+
+#[test]
+fn a_pick_waits_for_qbittorrent() {
+    let t = TempDir::new("pick-wait");
+    proton_log(&t, &["Port pair 46710->46710"]);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut st = settings(&t, &format!("http://127.0.0.1:{}", port));
+    st.adapter = "ProTUN".into();
+    write_password(&st, "p");
+    let mut s = Syncer::new(st, false);
+    s.adapter_up = |_| true;
+    s.picked("ProTUN");
+    assert_eq!(s.cycle(), Outcome::Waiting(NOT_REACHABLE.into()));
+    assert_eq!(s.pick.as_deref(), Some("ProTUN"), "kept until a cycle reaches qBittorrent");
+}
+
+#[test]
+fn picking_says_so_in_the_log() {
+    let t = TempDir::new("pick-log");
+    let mut s = Syncer::new(settings(&t, "http://127.0.0.1:1"), false);
+    // The worker reloads config.json before it hands over the pick, so settings already agree.
+    s.settings.adapter = "ProTUN".into();
+    s.picked("ProTUN");
+    assert!(last_log(&s.settings).ends_with("[port-sync] adapter set to ProTUN"), "{}", last_log(&s.settings));
+    assert_eq!(s.pick.as_deref(), Some("ProTUN"));
+    s.settings.adapter = String::new();
+    s.picked("");
+    assert!(last_log(&s.settings).ends_with("[port-sync] adapter cleared: no VPN wait, no binding check"));
+    assert_eq!(s.pick, None);
+}
+
+#[test]
+fn a_pick_survives_a_failed_interface_list() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("pick-nolist");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "", "");
+    q.state.lock().unwrap().no_iface_list = true;
+    s.picked("ProTUN");
+    assert!(s.cycle().ok(), "a list that can't be read doesn't stop the port sync");
+    assert_eq!(bound_to(&q), "");
+    q.state.lock().unwrap().no_iface_list = false;
+    s.force_check();
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), PROTUN, "the pick still applies once the list can be read");
+}
+
+#[test]
+fn a_refused_pick_stays_a_problem_until_it_takes() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    q.state.lock().unwrap().iface_stuck = true;
+    let t = TempDir::new("pick-stuck");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "", "");
+    s.picked("ProTUN");
+    let m = "failed to set network interface (qBittorrent still bound to Any interface)";
+    assert_eq!(s.cycle(), Outcome::Problem(m.into()));
+    assert_eq!(s.cycle(), Outcome::Problem(m.into()), "not in sync while qBittorrent stays on Any interface");
+    q.state.lock().unwrap().iface_stuck = false;
+    assert_eq!(s.cycle(), Outcome::InSync { port: 46710 });
+    assert_eq!(bound_to(&q), PROTUN);
+    // Done: Any interface set by hand afterwards is respected again.
+    bound(&q, "", "");
+    s.force_check();
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), "");
+}
+
+#[test]
+fn a_pick_the_command_line_overrules_binds_nothing() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("pick-override");
+    // The tray was started with --adapter wt0: config.json now says ProTUN, but wt0 applies.
+    let mut s = on_adapter(&q, &t, "wt0", 46710);
+    bound(&q, "", "");
+    s.picked("ProTUN");
+    let line = last_log(&s.settings);
+    assert!(
+        line.ends_with(
+            "[port-sync] adapter set to ProTUN in config.json, but the tray was started with --adapter wt0, which still applies"
+        ),
+        "{}",
+        line
+    );
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), "", "Any interface is left alone: wt0 was not picked");
+}
+
+#[test]
+fn a_pick_is_dropped_when_the_adapter_changes_before_it_takes() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("pick-changed");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, "", "");
+    s.picked("ProTUN");
+    let mut changed = s.settings.clone();
+    changed.adapter = "wt0".into();
+    s.reconfigure(changed);
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), "", "Any interface is left alone: wt0 was not picked");
+}
+
+#[test]
+fn a_failed_interface_list_does_not_stop_the_port_sync() {
+    let q = FakeQbit::start("p", 6881, Style::V4);
+    q.state.lock().unwrap().no_iface_list = true;
+    let t = TempDir::new("iface-404");
+    let mut s = on_adapter(&q, &t, "ProTUN", 6881);
+    bound(&q, WT0, "ProTUN");
+    assert_eq!(s.cycle(), Outcome::Updated { from: 6881, to: 46710 });
+    assert_eq!(s.rebound, None);
+    let log = log_lines(&s.settings);
+    assert!(
+        log.iter().any(|l| l.ends_with("binding not checked: qBittorrent answered 404 to /api/v2/app/networkInterfaceList")),
+        "{:?}",
+        log
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -594,6 +895,117 @@ fn default_config_reads_back_the_same() {
 }
 
 #[test]
+fn toggling_ai_access_reads_the_file_not_the_snapshot() {
+    let t = TempDir::new("toggle-mcp");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    assert!(!config::mcp_on(&s));
+    // The tray's snapshot (s.mcp) can lag the file; each click flips what the file says.
+    assert_eq!(config::toggle_mcp(&s), Ok(true));
+    assert!(config::mcp_on(&s));
+    assert_eq!(config::toggle_mcp(&s), Ok(false), "a second click turns it off again");
+    assert!(!config::mcp_on(&s));
+    std::fs::write(s.config_path(), "{ not json").unwrap();
+    assert!(config::toggle_mcp(&s).is_err(), "a broken config.json is left alone");
+    assert!(!config::mcp_on(&s), "and reads as off");
+}
+
+#[test]
+fn parses_the_mcp_flag() {
+    for flag in ["--mcp", "-Mcp"] {
+        assert!(config::parse_args(&[flag.to_string()]).unwrap().mcp, "{}", flag);
+    }
+    assert!(!config::parse_args(&[]).unwrap().mcp);
+}
+
+#[test]
+fn iface_name_names_any_and_unknown_ids() {
+    let list = [crate::qbit::Iface { name: "ProTUN".into(), value: "iftype53_32769".into() }];
+    assert_eq!(crate::qbit::iface_name(&list, "iftype53_32769"), "ProTUN");
+    assert_eq!(crate::qbit::iface_name(&list, ""), "Any interface");
+    assert_eq!(crate::qbit::iface_name(&list, "iftype53_40000"), "iftype53_40000");
+}
+
+#[test]
+fn mcp_setting_defaults_off_and_is_read() {
+    let t = TempDir::new("cfg-mcp");
+    let args = config::Args { state_dir: Some(t.state().display().to_string()), ..Default::default() };
+    assert!(!config::resolve(&args).0.mcp, "no config.json");
+    std::fs::write(t.state().join("config.json"), r#"{"mcp": true}"#).unwrap();
+    assert!(config::resolve(&args).0.mcp);
+    std::fs::write(t.state().join("config.json"), r#"{"mcp": "yes"}"#).unwrap();
+    let (s, problems) = config::resolve(&args);
+    assert!(!s.mcp);
+    assert!(problems.iter().any(|p| p.contains("\"mcp\" should be true or false")), "{:?}", problems);
+}
+
+#[test]
+fn set_key_keeps_other_settings() {
+    let t = TempDir::new("setkey");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    std::fs::write(s.config_path(), "\u{feff}{\"qbitUrl\":\"http://127.0.0.1:9090\",\"bogus\":1}").unwrap();
+    config::set_key(&s, "adapter", serde_json::json!("ProTUN")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(s.config_path()).unwrap()).unwrap();
+    assert_eq!(v["qbitUrl"], "http://127.0.0.1:9090");
+    assert_eq!(v["bogus"], 1, "unknown keys are kept");
+    let st = t.state().display().to_string();
+    let (back, _) = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
+    assert_eq!(back.adapter, "ProTUN");
+    assert_eq!(back.qbit_url, "http://127.0.0.1:9090");
+}
+
+#[test]
+fn set_key_creates_config_json() {
+    let t = TempDir::new("setkey-new");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    config::set_key(&s, "adapter", serde_json::json!("")).unwrap();
+    let st = t.state().display().to_string();
+    let (back, problems) = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
+    assert!(problems.is_empty(), "{:?}", problems);
+    assert_eq!(back.adapter, "");
+}
+
+#[test]
+fn set_key_leaves_invalid_json_alone() {
+    let t = TempDir::new("setkey-bad");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    std::fs::write(s.config_path(), "{ not json").unwrap();
+    assert!(config::set_key(&s, "adapter", serde_json::json!("ProTUN")).is_err());
+    assert_eq!(std::fs::read_to_string(s.config_path()).unwrap(), "{ not json");
+    std::fs::write(s.config_path(), "[1, 2]").unwrap();
+    assert!(config::set_key(&s, "adapter", serde_json::json!("ProTUN")).is_err(), "not an object");
+    assert_eq!(std::fs::read_to_string(s.config_path()).unwrap(), "[1, 2]");
+}
+
+#[test]
+fn set_key_never_shows_a_half_written_config_json() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let t = TempDir::new("setkey-whole");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    config::set_key(&s, "qbitUrl", serde_json::json!("http://127.0.0.1:9090")).unwrap();
+    // The tray's worker reads config.json whenever it changes; it must always find all of it.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (path, done) = (s.config_path(), Arc::clone(&stop));
+    let reader = std::thread::spawn(move || {
+        let mut partial = 0;
+        while !done.load(Ordering::SeqCst) {
+            if let Ok(b) = std::fs::read(&path) {
+                let whole = serde_json::from_slice::<serde_json::Value>(&b).map(|v| v.get("qbitUrl").is_some()).unwrap_or(false);
+                partial += u32::from(!whole);
+            }
+        }
+        partial
+    });
+    let long = "x".repeat(64 * 1024);
+    for i in 0..200 {
+        config::set_key(&s, "adapter", serde_json::json!(format!("{}{}", long, i))).unwrap();
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(reader.join().unwrap(), 0, "reads that found config.json part-written");
+    assert!(!t.state().join("config.json.tmp").exists());
+}
+
+#[test]
 fn legacy_password_is_copied_once() {
     let t = TempDir::new("legacy");
     let s = settings(&t, "http://x");
@@ -616,6 +1028,17 @@ fn legacy_password_is_copied_once() {
 }
 
 static ENV: Mutex<()> = Mutex::new(());
+
+#[cfg(windows)]
+#[test]
+fn adapters_skip_loopback_and_agree_with_adapter_up() {
+    let list = crate::platform::adapters();
+    assert!(!list.is_empty());
+    for a in &list {
+        assert!(!a.name.to_lowercase().contains("loopback"), "{:?}", a);
+        assert_eq!(crate::platform::adapter_up(&a.name), a.up, "{:?}", a);
+    }
+}
 
 #[cfg(windows)]
 #[test]

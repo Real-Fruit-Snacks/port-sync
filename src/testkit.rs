@@ -62,6 +62,24 @@ pub struct Fake {
     pub stuck: bool,
     /// Logins succeed but the session is forgotten at once, so every later call gets a 403.
     pub forget: bool,
+    /// The network interface qBittorrent is bound to: an ID such as iftype53_32768; "" is Any.
+    pub interface: String,
+    /// The name saved with that ID. It stays put when Windows gives the ID to another adapter.
+    pub interface_name: String,
+    /// What networkInterfaceList answers: (name, ID).
+    pub interfaces: Vec<(String, String)>,
+    /// setPreferences ignores current_network_interface.
+    pub iface_stuck: bool,
+    /// networkInterfaceList answers 404, as a Web UI without it would.
+    pub no_iface_list: bool,
+    /// torrents/info objects, as qBittorrent answers them.
+    pub torrents: Vec<serde_json::Value>,
+    /// torrents/files and torrents/trackers, by hash.
+    pub files: HashMap<String, Vec<serde_json::Value>>,
+    pub trackers: HashMap<String, Vec<serde_json::Value>>,
+    /// Every request under /api/v2/torrents/: (path, query) for a GET, (path, body) for a POST.
+    pub calls: Vec<(String, String)>,
+    pub dht_nodes: i64,
     pub sessions: Vec<String>,
     pub logins: u32,
     pub logouts: u32,
@@ -95,6 +113,22 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A torrent as torrents/info lists it, with more fields than Port Sync passes on.
+pub fn torrent(hash: &str, name: &str, state: &str) -> serde_json::Value {
+    let downloading = state.ends_with("DL") || state == "downloading";
+    serde_json::json!({
+        "hash": hash, "name": name, "state": state,
+        "progress": if downloading { 0.5 } else { 1.0 },
+        "size": 1_000_000, "dlspeed": if downloading { 1000 } else { 0 }, "upspeed": 200,
+        "num_seeds": 3, "num_complete": 25, "num_leechs": 1, "num_incomplete": 4,
+        "eta": if downloading { 500 } else { 8_640_000 },
+        "save_path": "D:\\Downloads", "added_on": 1_766_000_000, "category": "", "tags": "", "ratio": 0.5,
+    })
+}
+
+pub const ALPHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub const BETA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 fn form(body: &str) -> HashMap<String, String> {
     body.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (url_decode(k), url_decode(v))).collect()
 }
@@ -112,6 +146,27 @@ impl FakeQbit {
             banned: false,
             stuck: false,
             forget: false,
+            interface: String::new(),
+            interface_name: String::new(),
+            interfaces: [("Wi-Fi", "iftype71_32768"), ("wt0", "iftype53_32768"), ("ProTUN", "iftype53_32769")]
+                .map(|(n, id)| (n.to_string(), id.to_string()))
+                .into(),
+            iface_stuck: false,
+            no_iface_list: false,
+            torrents: vec![torrent(ALPHA, "Alpha", "downloading"), torrent(BETA, "Beta", "stalledUP")],
+            files: HashMap::from([(
+                ALPHA.to_string(),
+                vec![
+                    serde_json::json!({"index": 0, "name": "Alpha/alpha.mkv", "size": 900_000, "progress": 0.5, "priority": 1}),
+                    serde_json::json!({"index": 1, "name": "Alpha/alpha.nfo", "size": 100_000, "progress": 1.0, "priority": 1}),
+                ],
+            )]),
+            trackers: HashMap::from([(
+                ALPHA.to_string(),
+                vec![serde_json::json!({"url": "https://tracker.example/announce", "status": 2, "msg": "", "num_peers": 30, "tier": 0})],
+            )]),
+            calls: Vec::new(),
+            dht_nodes: 23,
             sessions: Vec::new(),
             logins: 0,
             logouts: 0,
@@ -141,7 +196,11 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
         }
         let mut parts = first.split_whitespace();
         let method = parts.next().unwrap_or("").to_string();
-        let path = parts.next().unwrap_or("").to_string();
+        let target = parts.next().unwrap_or("").to_string();
+        let (path, query) = match target.split_once('?') {
+            Some((p, q)) => (p.to_string(), q.to_string()),
+            None => (target.clone(), String::new()),
+        };
         let mut headers = HashMap::new();
         loop {
             let mut h = String::new();
@@ -161,6 +220,11 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
         let cookie = headers.get("cookie").cloned().unwrap_or_default();
 
         let mut s = st.lock().unwrap();
+        if path.starts_with("/api/v2/torrents/") {
+            s.calls.push((path.clone(), if method == "GET" { query.clone() } else { body.clone() }));
+        }
+        let q = form(&query);
+        let json_200 = |v: serde_json::Value| (200u16, "Content-Type: application/json\r\n".to_string(), v.to_string());
         let authed = s.sessions.iter().any(|sid| cookie.split(';').any(|c| c.trim().split_once('=').map(|(_, v)| v) == Some(sid.as_str())));
         let (status, extra, text): (u16, String, String) = match (method.as_str(), path.as_str()) {
             ("POST", "/api/v2/auth/login") => {
@@ -193,8 +257,83 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             (_, "/api/v2/app/preferences") if authed => (
                 200,
                 "Content-Type: application/json\r\n".into(),
-                format!("{{\"listen_port\":{},\"random_port\":{},\"upnp\":{},\"web_ui_port\":8080}}", s.listen_port, s.random_port, s.upnp),
+                serde_json::json!({
+                    "listen_port": s.listen_port,
+                    "random_port": s.random_port,
+                    "upnp": s.upnp,
+                    "web_ui_port": 8080,
+                    "current_network_interface": s.interface,
+                    "current_interface_name": s.interface_name,
+                    "current_interface_address": "",
+                })
+                .to_string(),
             ),
+            (_, "/api/v2/app/networkInterfaceList") if authed && s.no_iface_list => (404, String::new(), "Not Found".into()),
+            (_, "/api/v2/app/networkInterfaceList") if authed => (
+                200,
+                "Content-Type: application/json\r\n".into(),
+                serde_json::Value::from(s.interfaces.iter().map(|(n, id)| serde_json::json!({"name": n, "value": id})).collect::<Vec<_>>())
+                    .to_string(),
+            ),
+            (_, "/api/v2/app/webapiVersion") if authed => {
+                (200, String::new(), if s.style == Style::V5 { "2.11.4" } else { "2.8.3" }.into())
+            }
+            (_, "/api/v2/transfer/info") if authed => {
+                let sum = |k: &str| s.torrents.iter().map(|t| t[k].as_i64().unwrap_or(0)).sum::<i64>();
+                json_200(serde_json::json!({
+                    "connection_status": "connected", "dht_nodes": s.dht_nodes,
+                    "dl_info_speed": sum("dlspeed"), "up_info_speed": sum("upspeed"),
+                    "dl_info_data": 0, "up_info_data": 0,
+                }))
+            }
+            ("GET", "/api/v2/torrents/info") if authed => {
+                let filter = q.get("filter").map(|f| f.as_str()).unwrap_or("all");
+                let wanted: Option<Vec<&str>> = q.get("hashes").map(|h| h.split('|').collect());
+                let list: Vec<serde_json::Value> = s
+                    .torrents
+                    .iter()
+                    .filter(|t| {
+                        let state = t["state"].as_str().unwrap_or("");
+                        match filter {
+                            "all" => true,
+                            "downloading" => ["downloading", "stalledDL", "metaDL"].contains(&state),
+                            "stopped" | "paused" => state.starts_with(filter),
+                            f => state == f,
+                        }
+                    })
+                    .filter(|t| wanted.as_ref().is_none_or(|w| w.contains(&t["hash"].as_str().unwrap_or(""))))
+                    .cloned()
+                    .collect();
+                json_200(serde_json::Value::from(list))
+            }
+            ("GET", p @ ("/api/v2/torrents/properties" | "/api/v2/torrents/trackers" | "/api/v2/torrents/files")) if authed => {
+                let hash = q.get("hash").cloned().unwrap_or_default();
+                match s.torrents.iter().find(|t| t["hash"] == hash.as_str()) {
+                    None => (404, String::new(), "Not Found".into()),
+                    Some(t) => json_200(match p {
+                        "/api/v2/torrents/properties" => serde_json::json!({
+                            "save_path": t["save_path"], "total_size": t["size"], "addition_date": t["added_on"],
+                            "comment": "", "peers": t["num_leechs"], "peers_total": t["num_incomplete"],
+                            "seeds": t["num_seeds"], "seeds_total": t["num_complete"], "piece_size": 4_194_304,
+                        }),
+                        "/api/v2/torrents/trackers" => serde_json::Value::from(s.trackers.get(&hash).cloned().unwrap_or_default()),
+                        _ => serde_json::Value::from(s.files.get(&hash).cloned().unwrap_or_default()),
+                    }),
+                }
+            }
+            ("POST", "/api/v2/torrents/add") if authed => (200, String::new(), "Ok.".into()),
+            ("POST", p) if authed && p.starts_with("/api/v2/torrents/") => {
+                let action = &p["/api/v2/torrents/".len()..];
+                let known: &[&str] = match s.style {
+                    Style::V5 => &["stop", "start", "recheck", "reannounce"],
+                    Style::V4 => &["pause", "resume", "recheck", "reannounce"],
+                };
+                if known.contains(&action) {
+                    (200, String::new(), String::new())
+                } else {
+                    (404, String::new(), "Not Found".into())
+                }
+            }
             ("POST", "/api/v2/app/setPreferences") if authed => {
                 let f = form(&body);
                 if !s.stuck {
@@ -207,6 +346,14 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                         }
                         if let Some(b) = v.get("upnp").and_then(|p| p.as_bool()) {
                             s.upnp = b;
+                        }
+                        // qBittorrent saves the ID, and the name the ID has right now.
+                        if let Some(id) = v.get("current_network_interface").and_then(|p| p.as_str()) {
+                            if !s.iface_stuck {
+                                let name = s.interfaces.iter().find(|(_, i)| i == id).map(|(n, _)| n.clone()).unwrap_or_default();
+                                s.interface = id.to_string();
+                                s.interface_name = name;
+                            }
                         }
                     }
                 }

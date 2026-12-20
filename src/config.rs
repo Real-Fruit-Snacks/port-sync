@@ -11,13 +11,16 @@ pub struct Settings {
     pub qbit_url: String,
     pub qbit_user: String,
     pub proton_logs: PathBuf,
-    /// The network adapter that must be up before syncing; empty skips the check.
+    /// The VPN adapter: it must be up before syncing, and qBittorrent is kept bound to it.
+    /// Empty skips both.
     pub adapter: String,
     pub state_dir: PathBuf,
     pub interval_sec: u64,
     pub recheck_sec: u64,
     /// Tray notifications when the port changes or something needs fixing.
     pub notifications: bool,
+    /// AI access: `--mcp` answers tool calls only while this is on.
+    pub mcp: bool,
 }
 
 pub const DEFAULT_QBIT_URL: &str = "http://127.0.0.1:8080";
@@ -45,6 +48,7 @@ impl Default for Settings {
             interval_sec: 15,
             recheck_sec: 60,
             notifications: true,
+            mcp: false,
         }
     }
 }
@@ -71,6 +75,8 @@ pub struct Args {
     pub quit: bool,
     /// Set by the Run key entry; the tray starts the same either way.
     pub autostart: bool,
+    /// Serve MCP over stdin and stdout for an AI app, instead of starting the tray.
+    pub mcp: bool,
     pub qbit_url: Option<String>,
     pub qbit_user: Option<String>,
     pub proton_logs: Option<String>,
@@ -115,6 +121,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "help" | "h" | "?" => a.help = true,
             "quit" => a.quit = true,
             "autostart" => a.autostart = true,
+            "mcp" => a.mcp = true,
             "qbiturl" => a.qbit_url = Some(value("--qbit-url")?),
             "qbituser" => a.qbit_user = Some(value("--qbit-user")?),
             "protonlogs" => a.proton_logs = Some(value("--proton-logs")?),
@@ -138,12 +145,13 @@ Usage:
   port-sync --help          show this guide (invalid arguments exit 2)
   port-sync --version       print the version
   port-sync --quit          stop the running tray app
+  port-sync --mcp           run as an MCP server for AI apps (turn AI access on first)
 
 Options (they override config.json in the state folder):
   --qbit-url <url>          qBittorrent Web UI address (http://127.0.0.1:8080)
   --qbit-user <name>        Web UI username (admin)
   --proton-logs <folder>    folder with Proton VPN's client-logs.txt
-  --adapter <name>          adapter that must be up first (ProtonVPN); \"\" skips the check
+  --adapter <name>          VPN adapter to wait for and keep qBittorrent on (ProtonVPN); \"\" skips both
   --state-dir <folder>      password file, config.json and sync.log (%LOCALAPPDATA%\\port-sync)
   --interval-sec <n>        how often to read the Proton log (15)
   --recheck-sec <n>         seconds between checks of an unchanged port (60)
@@ -161,6 +169,7 @@ fn apply_key(s: &mut Settings, key: &str, v: &Value) -> Result<(), String> {
         "intervalSec" => s.interval_sec = secs()?,
         "recheckSec" => s.recheck_sec = secs()?,
         "notifications" => s.notifications = v.as_bool().ok_or_else(|| "\"notifications\" should be true or false".to_string())?,
+        "mcp" => s.mcp = v.as_bool().ok_or_else(|| "\"mcp\" should be true or false".to_string())?,
         _ => return Err(format!("unknown setting \"{}\"", key)),
     }
     Ok(())
@@ -230,9 +239,60 @@ pub fn write_default_config(s: &Settings) -> std::io::Result<()> {
     m.insert("intervalSec".into(), json!(s.interval_sec));
     m.insert("recheckSec".into(), json!(s.recheck_sec));
     m.insert("notifications".into(), json!(s.notifications));
+    m.insert("mcp".into(), json!(s.mcp));
+    write_config(s, m)
+}
+
+fn write_config(s: &Settings, m: Map<String, Value>) -> std::io::Result<()> {
     std::fs::create_dir_all(&s.state_dir)?;
     let text = serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default().replace('\n', "\r\n") + "\r\n";
-    std::fs::write(s.config_path(), text)
+    // Written beside it and renamed over it, so the tray's worker (or a crash part-way) never
+    // finds config.json half-written and falls back to the defaults.
+    let tmp = s.state_dir.join("config.json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, s.config_path()).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Sets one key in config.json and keeps the others, for choices made in the status window.
+/// A file that isn't a JSON object is left alone: the user's edits matter more than the pick.
+#[cfg_attr(not(windows), allow(dead_code))] // the tray only
+pub fn set_key(s: &Settings, key: &str, value: Value) -> Result<(), String> {
+    let path = s.config_path();
+    let mut m = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.trim_start_matches('\u{feff}');
+            if text.trim().is_empty() {
+                Map::new()
+            } else {
+                match serde_json::from_str::<Value>(text) {
+                    Ok(Value::Object(m)) => m,
+                    _ => return Err("config.json is not valid JSON".into()),
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(e) => return Err(format!("can't read {}: {}", path.display(), e)),
+    };
+    m.insert(key.to_string(), value);
+    write_config(s, m).map_err(|e| format!("can't write {}: {}", path.display(), e))
+}
+
+/// AI access as config.json says right now. The tray's settings can lag a click by a whole
+/// sync cycle, and the switch must never read Off while access is on. A broken file reads Off.
+#[cfg_attr(not(windows), allow(dead_code))] // the tray only
+pub fn mcp_on(s: &Settings) -> bool {
+    resolve(&Args { state_dir: Some(s.state_dir.display().to_string()), ..Default::default() }).0.mcp
+}
+
+/// Flips AI access in config.json and gives the new state.
+#[cfg_attr(not(windows), allow(dead_code))] // the tray only
+pub fn toggle_mcp(s: &Settings) -> Result<bool, String> {
+    let on = !mcp_on(s);
+    set_key(s, "mcp", json!(on))?;
+    Ok(on)
 }
 
 pub fn modified(p: &Path) -> Option<SystemTime> {
