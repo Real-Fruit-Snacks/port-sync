@@ -16,6 +16,30 @@ const DEFAULT_VERSION: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Port Sync's view of qBittorrent: check the port sync and torrents, add torrents, and pause, resume, recheck or reannounce them. Nothing here removes torrents or changes settings.";
 
+/// What the status window's copy button puts on the clipboard: a message for an AI app that
+/// connects it to this copy of Port Sync. A tray started with `--state-dir` passes it on, so
+/// the server reads the same switch and password. Windows line breaks, for the clipboard.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn setup_prompt(exe: &str, state_dir: Option<&str>) -> String {
+    let (args, quoted) = match state_dir {
+        Some(dir) => (format!("- arguments: --mcp --state-dir \"{dir}\""), format!(" --state-dir \"{dir}\"")),
+        None => ("- argument: --mcp".to_string(), String::new()),
+    };
+    [
+        "Connect to Port Sync, the app on this PC that keeps qBittorrent's listening port matched to my Proton VPN port and lets you check and manage my torrents.",
+        "",
+        "It is a local MCP server that talks over stdio:",
+        &format!("- command: {exe}"),
+        &args,
+        "",
+        "Add it to your MCP servers as \"port-sync\", available in every folder. In Claude Code that is:",
+        &format!("claude mcp add --scope user port-sync -- \"{exe}\" --mcp{quoted}"),
+        "",
+        "Then call its status tool and tell me what it says. If you can't use it until you are restarted, tell me that instead.",
+    ]
+    .join("\r\n")
+}
+
 /// What the server keeps between messages: the command line, for re-reading config.json.
 /// A refused login is kept in the state folder instead, shared with other processes.
 pub struct Ctx {
@@ -195,6 +219,33 @@ mod tests {
     use super::*;
     use crate::testkit::TempDir;
     use serde_json::{json, Value};
+
+    #[test]
+    fn the_setup_prompt_names_this_exe() {
+        let exe = r"C:\Users\José Smith\AppData\Local\port-sync\port-sync.exe";
+        let p = setup_prompt(exe, None);
+        assert!(p.starts_with("Connect to Port Sync, the app on this PC"));
+        assert!(p.contains(&format!("- command: {exe}\r\n- argument: --mcp\r\n")));
+        assert!(p.contains(&format!("claude mcp add --scope user port-sync -- \"{exe}\" --mcp\r\n")));
+        assert!(p.ends_with("tell me that instead."));
+    }
+
+    #[test]
+    fn the_setup_prompt_passes_on_a_custom_state_folder() {
+        let exe = r"C:\Tools\port-sync.exe";
+        let dir = r"D:\Port Sync Test\state";
+        let p = setup_prompt(exe, Some(dir));
+        assert!(p.contains(&format!("- command: {exe}\r\n- arguments: --mcp --state-dir \"{dir}\"\r\n")));
+        assert!(p.contains(&format!("claude mcp add --scope user port-sync -- \"{exe}\" --mcp --state-dir \"{dir}\"\r\n")));
+        assert!(!setup_prompt(exe, None).contains("--state-dir"));
+    }
+
+    #[test]
+    fn the_setup_prompt_uses_windows_line_breaks() {
+        let p = setup_prompt(r"C:\p\port-sync.exe", Some(r"C:\p q\state"));
+        assert_eq!(p.matches('\n').count(), p.matches("\r\n").count());
+        assert!(!p.lines().any(|l| l.ends_with(' ')));
+    }
 
     pub(crate) fn write_config(t: &TempDir, mcp: bool) {
         std::fs::write(t.state().join("config.json"), json!({ "mcp": mcp, "adapter": "" }).to_string()).unwrap();
