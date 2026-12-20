@@ -7,7 +7,7 @@ Sync qBittorrent’s listening port with Proton VPN
   <img src="docs/assets/cover-light.svg" width="100%" alt="Port Sync. Blue and orange arrows circle a striped lighthouse on a rocky point at sunset.">
 </picture>
 
-[Download for Windows](https://github.com/Real-Fruit-Snacks/port-sync/releases/download/v3.1.0/port-sync-3.1.0-offline.zip) · [Try a reconnect](https://real-fruit-snacks.github.io/port-sync/#how) · [All releases](https://github.com/Real-Fruit-Snacks/port-sync/releases)
+[Download for Windows](https://github.com/Real-Fruit-Snacks/port-sync/releases/download/v3.2.0/port-sync-3.2.0-offline.zip) · [Try a reconnect](https://real-fruit-snacks.github.io/port-sync/#how) · [All releases](https://github.com/Real-Fruit-Snacks/port-sync/releases)
 
 ## Set up Port Sync
 
