@@ -28,7 +28,8 @@ if (-not (Test-Path -LiteralPath $licences)) { throw 'no THIRD-PARTY-LICENSES.tx
 
 $name  = "port-sync-$version"
 $files = 'install.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'CHANGELOG.md', 'SECURITY.md',
-    'docs\setup-guide.md', 'docs\USAGE.md', 'docs\assets\cover-dark.svg', 'docs\assets\cover-light.svg'
+    'docs\setup-guide.md', 'docs\USAGE.md', 'docs\assets\cover-dark.svg', 'docs\assets\cover-light.svg',
+    'docs\assets\cover-dark.png', 'docs\assets\cover-light.png'
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('port-sync-offline-' + [guid]::NewGuid().ToString('N'))
 try {

@@ -203,8 +203,17 @@ jobs:
           $root = $top[0].FullName
           $have = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) } | Sort-Object)
           $want = @('CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD-PARTY-LICENSES.txt', 'SECURITY.md',
-                    'docs\setup-guide.md', 'docs\USAGE.md', 'docs\assets\cover-dark.svg', 'docs\assets\cover-light.svg', 'install.ps1', 'port-sync.exe' | Sort-Object)
+                    'docs\setup-guide.md', 'docs\USAGE.md', 'docs\assets\cover-dark.svg', 'docs\assets\cover-light.svg',
+                    'docs\assets\cover-dark.png', 'docs\assets\cover-light.png', 'install.ps1', 'port-sync.exe' | Sort-Object)
           if (Compare-Object $have $want) { throw "the zip holds: $($have -join ', ')" }
+          # The README must also render offline in light, dark and reduced-motion modes.
+          $readme = Get-Content -LiteralPath "$root\README.md" -Raw
+          foreach ($image in [regex]::Matches($readme, '(?:src|srcset)="(docs/assets/[^"]+)"')) {
+            $path = $image.Groups[1].Value
+            if (-not (Test-Path -LiteralPath (Join-Path $root $path) -PathType Leaf)) {
+              throw "Missing offline README image: $path"
+            }
+          }
           if ((Get-FileHash "$root\port-sync.exe").Hash -ne (Get-FileHash "$env:RUNNER_TEMP/downloads/port-sync.exe").Hash) { throw "the zip's port-sync.exe isn't the release's" }
           Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
             Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
