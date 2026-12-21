@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-20
+
+With AI access turned on, an AI app can now search for torrents with qBittorrent's search plugins and add a result by its number, and you choose which folders it may save into.
+
 ### Added
 
 - Let the AI search for torrents with the search plugins turned on in qBittorrent, and add a result by its number. The download links stay with Port Sync, and searches aren't logged. On qBittorrent 5.2 and later, a result that links to a page on the plugin's site is fetched through that plugin.
@@ -132,7 +136,8 @@ Renamed from `proton-qbit-port-sync` to `port-sync`. Re-run the installer to mov
 - Setup guide for torrenting on Windows behind Proton VPN: kill switch, interface binding, port forwarding, verification, troubleshooting.
 - MIT license.
 
-[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.2...v3.1.0
 [3.0.2]: https://github.com/Real-Fruit-Snacks/port-sync/compare/v3.0.1...v3.0.2
