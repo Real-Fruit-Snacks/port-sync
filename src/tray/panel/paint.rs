@@ -281,6 +281,24 @@ unsafe fn art(dc: HDC, hc: bool, state: Look) {
     DrawIconEx(dc, px(384), px(32), winutil::make_icon(state, size as u32), size, size, 0, null_mut(), DI_NORMAL);
 }
 
+// Use the same font, line breaks and device pixels as DrawTextW. A character
+// limit misses unbroken adapter names and differs between display scales.
+// The accessible report and the log retain the complete names.
+unsafe fn display_hint(dc: HDC, area: RECT, s: &view::Summary) -> &str {
+    let Some(short) = s.compact_hint else { return &s.hint };
+    let body = font(Face::Body, 14);
+    let old = SelectObject(dc, body);
+    let mut bounds = area;
+    DrawTextW(dc, w(&s.hint).as_ptr(), -1, &mut bounds, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK);
+    SelectObject(dc, old);
+    DeleteObject(body);
+    if bounds.bottom > area.bottom || bounds.right > area.right {
+        short
+    } else {
+        &s.hint
+    }
+}
+
 unsafe fn report(dc: HDC, s: &view::Summary, p: &Palette, hc: bool) {
     const LINE: u32 = DT_SINGLELINE | DT_VCENTER;
     let (word, color) = match s.state {
@@ -290,7 +308,8 @@ unsafe fn report(dc: HDC, s: &view::Summary, p: &Palette, hc: bool) {
     };
     text(dc, rect(22, 15, 288, 20), word, Face::Mono, 12, color, LINE);
     text(dc, rect(21, 34, 295, 43), s.title, Face::Bold, 29, p.ink, LINE);
-    text(dc, rect(22, 78, 286, 52), &s.hint, Face::Body, 14, p.muted, DT_WORDBREAK);
+    let area = rect(22, 78, 286, 52);
+    text(dc, area, display_hint(dc, area, s), Face::Body, 14, p.muted, DT_WORDBREAK);
     art(dc, hc, s.state);
     for (x, product, port, role) in [(22, "Proton VPN", &s.vpn, "Forwarded port"), (284, "qBittorrent", &s.client, s.caption)] {
         rounded(dc, rect(x, 136, 234, 88), 8, p.panel);
@@ -360,9 +379,9 @@ unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool, st: &sup
         InflateRect(&mut r, -px(2), -px(2));
     }
     rounded(dc, r, if focused { 2 } else { 5 }, bg);
-    if pressed {
-        OffsetRect(&mut r, 0, px(1));
-    }
+    // Focus and press change the paint, never the ellipsis point or chevron.
+    r = item.rcItem;
+    InflateRect(&mut r, -px(5), -px(5));
     if id == ID_ADAPTER {
         // A chevron at the right edge says the button opens a list.
         let (cx, cy) = (r.right - px(20), (r.top + r.bottom) / 2);
@@ -380,7 +399,8 @@ unsafe fn button(dc: HDC, item: &DRAWITEMSTRUCT, p: &Palette, hc: bool, st: &sup
         glyph(dc, &r, fg, PROMPT_COPIED.get());
         return;
     }
-    text(dc, r, &caption, Face::Bold, 15, fg, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+    let size = if id == ID_AI { 14 } else { 15 };
+    text(dc, r, &caption, Face::Bold, size, fg, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
 /// The copy button's 18 px icon, centred: two squares, or a tick once the prompt is copied.
@@ -428,4 +448,50 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {
     }
     DeleteObject(frame);
     DeleteDC(mem);
+}
+
+#[cfg(test)]
+#[test]
+fn long_adapter_names_fit_visually_and_remain_available_to_screen_readers() {
+    fonts();
+    let mut st = super::Status {
+        outcome: Some(Outcome::InSync { port: 49500 }),
+        checked: String::new(),
+        proton: Some(49500),
+        qbit: Some(49500),
+        settings: Default::default(),
+        rebound: None,
+    };
+    let normal = view::Summary::new(&st);
+    let long = "VirtualNetworkAdapter".repeat(6);
+    st.rebound = Some(sync::Rebound { from: long.clone(), to: "ProTUN".into() });
+    let fixed = view::Summary::new(&st);
+    assert!(fixed.spoken().contains(&long));
+    assert!(fixed.spoken().contains("ProTUN"));
+    st.outcome = Some(Outcome::Problem(sync::IFACE_FAILED.into()));
+    let help = view::Summary::new(&st);
+    let previous = DPI.get();
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        assert!(!dc.is_null());
+        for dpi in [96, 120, 144, 168, 192] {
+            DPI.set(dpi);
+            let area = rect(22, 78, 286, 52);
+            assert_eq!(display_hint(dc, area, &normal), normal.hint);
+            assert!(display_hint(dc, area, &fixed).contains("log"));
+            assert!(display_hint(dc, area, &help).contains("Network interface"));
+            let body = font(Face::Body, 14);
+            let old = SelectObject(dc, body);
+            for s in [&normal, &fixed, &help] {
+                let mut used = area;
+                let hint = w(display_hint(dc, area, s));
+                DrawTextW(dc, hint.as_ptr(), -1, &mut used, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK);
+                assert!(used.right <= area.right && used.bottom <= area.bottom, "{} at {dpi} dpi", s.title);
+            }
+            SelectObject(dc, old);
+            DeleteObject(body);
+        }
+        DeleteDC(dc);
+    }
+    DPI.set(previous);
 }
