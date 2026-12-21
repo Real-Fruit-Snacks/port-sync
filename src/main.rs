@@ -6,6 +6,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod config;
+mod folders;
 mod log;
 mod mcp;
 mod platform;

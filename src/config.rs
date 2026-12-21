@@ -21,6 +21,9 @@ pub struct Settings {
     pub notifications: bool,
     /// AI access: `--mcp` answers tool calls only while this is on.
     pub mcp: bool,
+    /// Folders the AI may save downloads into, besides qBittorrent's default folder. Entries
+    /// that aren't full folder paths are dropped when config.json is read.
+    pub download_folders: Vec<String>,
 }
 
 pub const DEFAULT_QBIT_URL: &str = "http://127.0.0.1:8080";
@@ -49,6 +52,7 @@ impl Default for Settings {
             recheck_sec: 60,
             notifications: true,
             mcp: false,
+            download_folders: Vec::new(),
         }
     }
 }
@@ -170,6 +174,11 @@ fn apply_key(s: &mut Settings, key: &str, v: &Value) -> Result<(), String> {
         "recheckSec" => s.recheck_sec = secs()?,
         "notifications" => s.notifications = v.as_bool().ok_or_else(|| "\"notifications\" should be true or false".to_string())?,
         "mcp" => s.mcp = v.as_bool().ok_or_else(|| "\"mcp\" should be true or false".to_string())?,
+        "downloadFolders" => {
+            let list = v.as_array().filter(|l| l.iter().all(Value::is_string));
+            let list = list.ok_or_else(|| "\"downloadFolders\" should be a list of folders, such as [\"E:\\\\Movies\"]".to_string())?;
+            s.download_folders = list.iter().filter_map(|f| f.as_str().map(str::to_string)).collect();
+        }
         _ => return Err(format!("unknown setting \"{}\"", key)),
     }
     Ok(())
@@ -205,6 +214,13 @@ pub fn resolve(args: &Args) -> (Settings, Vec<String>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => problems.push(format!("can't read {}: {}; using the defaults", path.display(), e)),
     }
+    s.download_folders.retain(|f| match crate::folders::parse(f) {
+        Ok(_) => true,
+        Err(_) => {
+            problems.push(format!("config.json: downloadFolders entry \"{}\" is not a full folder path such as E:\\Movies; skipped", f));
+            false
+        }
+    });
     if let Some(v) = &args.qbit_url {
         s.qbit_url = v.clone();
     }
@@ -240,6 +256,7 @@ pub fn write_default_config(s: &Settings) -> std::io::Result<()> {
     m.insert("recheckSec".into(), json!(s.recheck_sec));
     m.insert("notifications".into(), json!(s.notifications));
     m.insert("mcp".into(), json!(s.mcp));
+    m.insert("downloadFolders".into(), json!(s.download_folders));
     write_config(s, m)
 }
 

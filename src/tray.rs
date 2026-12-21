@@ -328,6 +328,10 @@ fn settings_change(old: &config::Settings, new: &config::Settings) -> Option<Str
     if (config::Settings { mcp: old.mcp, ..new.clone() }) == *old {
         return Some(if new.mcp { "AI access turned on" } else { "AI access turned off" }.to_string());
     }
+    let folders = if new.download_folders.is_empty() { "none".to_string() } else { new.download_folders.join(", ") };
+    if (config::Settings { download_folders: old.download_folders.clone(), ..new.clone() }) == *old {
+        return Some(format!("download folders changed: {}", folders));
+    }
     let mut line = format!(
         "settings changed: Web UI {} as {}, adapter '{}', Proton logs {}, every {} s",
         new.qbit_url,
@@ -338,6 +342,9 @@ fn settings_change(old: &config::Settings, new: &config::Settings) -> Option<Str
     );
     if new.mcp != old.mcp {
         line.push_str(if new.mcp { ", AI access on" } else { ", AI access off" });
+    }
+    if new.download_folders != old.download_folders {
+        line.push_str(&format!(", download folders {}", folders));
     }
     Some(line)
 }
@@ -723,6 +730,17 @@ mod tests {
             assert_eq!(change_notice(&Some(quiet), &None), None);
         }
         assert_eq!(change_notice(&None, &None), None);
+    }
+
+    #[test]
+    fn settings_change_line_names_download_folders() {
+        let old = config::Settings::default();
+        let folders = config::Settings { download_folders: vec![r"E:\Movies".into(), r"E:\TV".into()], ..old.clone() };
+        assert_eq!(settings_change(&old, &folders).as_deref(), Some(r"download folders changed: E:\Movies, E:\TV"));
+        assert_eq!(settings_change(&folders, &old).as_deref(), Some("download folders changed: none"));
+        let both = config::Settings { adapter: "ProTUN".into(), ..folders.clone() };
+        let line = settings_change(&old, &both).unwrap();
+        assert!(line.starts_with("settings changed: ") && line.ends_with(r", download folders E:\Movies, E:\TV"), "{}", line);
     }
 
     #[test]

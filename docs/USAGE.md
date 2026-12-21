@@ -97,10 +97,22 @@ For Claude Desktop, open **Settings → Developer → Edit Config** and add this
 | `status` | The forwarded port, the listening port, the adapter qBittorrent is bound to, its connection, DHT nodes and speeds |
 | `list_torrents` | Torrents, newest first, up to 200, with an optional state filter |
 | `torrent_details` | One torrent's save path, trackers and their messages, files and peer counts |
-| `add_torrent` | Adds a magnet, http or https link to qBittorrent's default folder |
+| `list_folders` | The folders a download can go to, whether each is there, and the folders directly inside each |
+| `search` | Searches with the search plugins turned on in qBittorrent and lists up to 30 results, most seeders first, each with a number |
+| `add_torrent` | Adds a magnet, http or https link, or a search result by its number, to qBittorrent's default folder or to a `folder` you allow |
 | `pause`, `resume`, `recheck`, `reannounce` | Act on torrents by hash, or on all of them |
 
 No tool removes torrents, deletes files or changes settings. Each change is logged to `sync.log` on a line that starts with `mcp:`, such as `mcp: paused Big Buck Bunny`. An added link is logged by its name or its host, never in full, because a link can hold a tracker passkey. For the same reason, `torrent_details` shows each tracker's address without its path. Once qBittorrent refuses the saved password, AI apps stop logging in until the password file changes or 30 minutes pass, so they don't add to the failed logins that get an address banned.
+
+The AI can save a download into qBittorrent's default folder, into a folder listed in `downloadFolders` in `config.json`, or into a folder inside one of those, which qBittorrent makes when needed. Any other folder is refused, so text in a torrent's name can't steer a download somewhere harmful, such as the Startup folder. Windows' system and app folders, such as `C:\Windows`, Program Files and AppData, are refused even inside an allowed folder. To let it use folders on another drive, add them:
+
+```json
+{
+  "downloadFolders": ["E:\\Movies", "E:\\TV"]
+}
+```
+
+`search` uses the search plugins you have turned on in qBittorrent's **Search** tab, which needs Python. The AI can't add, remove or change plugins. A search runs for up to 30 seconds. The AI sees each result's name, size, seeders, leechers, site and date, but not its download link: Jackett links hold its API key, and private trackers put your passkey in theirs. The AI adds a result by its number, and Port Sync passes the link to qBittorrent. Searches aren't logged. The plugins search over Windows' usual connection, not through qBittorrent's adapter binding, as when you search in qBittorrent yourself. Some plugins give a page on their site instead of a torrent link: qBittorrent 5.2 and later fetch the torrent through the plugin, and older versions may not load it, in which case add it from qBittorrent's Search tab.
 
 ## Settings
 
@@ -116,6 +128,7 @@ Use **Edit settings** and save `config.json`, or pick the adapter in the status 
 | `recheckSec` | `60` | Seconds between Web UI checks when the forwarded port stays the same |
 | `notifications` | `true` | Automatic notifications for changes and problems |
 | `mcp` | `false` | [AI access](#ai-access-mcp) for `port-sync --mcp`. The status window and the tray menu switch it |
+| `downloadFolders` | `[]` | Folders the AI may save downloads into, besides qBittorrent's default folder, such as `["E:\\Movies", "E:\\TV"]`. See [AI access](#ai-access-mcp) |
 
 For example, if Windows lists your VPN adapter as `ProtonVPN TUN`, set its exact name.
 

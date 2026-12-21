@@ -99,18 +99,56 @@ impl Session {
         serde_json::from_str(&self.get_text(path)?).map_err(|_| format!("{} did not answer JSON", path))
     }
 
+    /// Like `get_json`, giving up after `limit` instead of the usual 20 seconds.
+    pub fn get_json_within(&self, path: &str, limit: Duration) -> Result<serde_json::Value, String> {
+        let text =
+            self.get(path).timeout(limit).call().map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))?;
+        serde_json::from_str(&text).map_err(|_| format!("{} did not answer JSON", path))
+    }
+
+    /// A form POST's HTTP status: 200, or the error status qBittorrent answered. Err only when
+    /// nothing answered.
+    pub fn post_form_status(&self, path: &str, fields: &[(&str, &str)]) -> Result<u16, String> {
+        match self.post(path).send_form(fields) {
+            Ok(r) => Ok(r.status()),
+            Err(ureq::Error::Status(code, _)) => Ok(code),
+            Err(e) => Err(describe(path, e)),
+        }
+    }
+
     /// A form POST; the body of the answer.
     pub fn post_form(&self, path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
         self.post(path).send_form(fields).map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))
     }
 
+    /// Like `post_form`, but a 409 answer gives qBittorrent's own reason, such as "Python must
+    /// be installed to use the Search Engine."
+    pub fn post_form_reason(&self, path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
+        match self.post(path).send_form(fields) {
+            Ok(r) => r.into_string().map_err(|e| format!("{}: {}", path, e)),
+            Err(ureq::Error::Status(409, r)) => Err(r
+                .into_string()
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| format!("qBittorrent answered 409 to {}", path))),
+            Err(e) => Err(describe(path, e)),
+        }
+    }
+
     /// The Web API version as (major, minor): 2.11 and later is qBittorrent 5.
     pub fn webapi_version(&self) -> Result<(u32, u32), String> {
+        self.webapi().map(|(major, minor, _)| (major, minor))
+    }
+
+    /// The Web API version as (major, minor, patch); a version without a patch number is .0.
+    pub fn webapi(&self) -> Result<(u32, u32, u32), String> {
         let path = "/api/v2/app/webapiVersion";
         let text = self.get_text(path)?;
         let mut parts = text.trim().split('.').map(|p| p.parse::<u32>());
-        match (parts.next(), parts.next()) {
-            (Some(Ok(major)), Some(Ok(minor))) => Ok((major, minor)),
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(Ok(major)), Some(Ok(minor)), None) => Ok((major, minor, 0)),
+            (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => Ok((major, minor, patch)),
             _ => Err(format!("{} answered '{}', not a version", path, text.trim())),
         }
     }
