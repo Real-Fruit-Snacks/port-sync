@@ -8,6 +8,8 @@ pub(super) struct Summary {
     pub state: Look,
     pub title: &'static str,
     pub hint: String,
+    /// A complete alternative when the full message cannot fit the panel.
+    pub compact_hint: Option<&'static str>,
     pub cycle: String,
     spoken_cycle: String,
     pub vpn: String,
@@ -18,10 +20,12 @@ pub(super) struct Summary {
 impl Summary {
     pub fn new(s: &Status) -> Self {
         let state = super::super::look(&s.outcome);
+        let mut compact_hint = None;
         let (title, hint) = match &s.outcome {
             None => ("Starting", "Reading the VPN and checking for a forwarded port.".into()),
             Some(o) if o.ok() && s.rebound.is_some() => {
                 let r = s.rebound.as_ref().expect("checked above");
+                compact_hint = Some("qBittorrent is back on the VPN adapter. See the log for both names.");
                 ("Adapter fixed", format!("qBittorrent was bound to {}. It now uses {}.", r.from, r.to))
             }
             Some(Outcome::Updated { from, .. }) => {
@@ -39,6 +43,7 @@ impl Summary {
                 ("Login rejected", "Check the Web UI login. Port Sync waits up to 30 minutes before retrying.".into())
             }
             Some(Outcome::Problem(m)) if m.starts_with(sync::IFACE_FAILED) => {
+                compact_hint = Some("In qBittorrent, set Network interface to your VPN adapter.");
                 ("Needs attention", "Choose the VPN adapter in qBittorrent under Options, Advanced, Network interface.".into())
             }
             Some(Outcome::Problem(m)) if m.starts_with("password file missing") || m.starts_with("can't decrypt") => {
@@ -62,7 +67,7 @@ impl Summary {
         } else {
             "Last known port"
         };
-        Self { state, title, hint, cycle, spoken_cycle, vpn, client, caption }
+        Self { state, title, hint, compact_hint, cycle, spoken_cycle, vpn, client, caption }
     }
     pub fn spoken(&self) -> String {
         let port = if self.vpn == "—" { "unknown" } else { &self.vpn };

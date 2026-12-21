@@ -6,6 +6,8 @@ The Windows app, project page and repository artwork share the two arrows from t
 
 `src/tray/panel.rs` manages the modeless status window. It receives snapshots of the existing worker. `panel/view.rs` maps each result to short text, a next action and an accessible summary. `panel/paint.rs` draws the summary and native controls. Closing the window leaves the tray worker active.
 
+Keep a fixed slot for the setup prompt beside the AI switch. The status area measures wrapped hints with the embedded font. When the adapter names would overflow, it points to the log and keeps both names in the screen reader summary.
+
 The default is dark. Light mode is selectable for the session. Windows contrast themes override both palettes and hide the decorative landscape. The two port readings, the window title and action names carry the meaning independently of color. The embedded fonts are private to the process. No fonts are installed on the PC.
 
 | State | Vector | Windows resource |
@@ -18,7 +20,7 @@ Every resource includes 16, 20, 24, 32, 40, 48, 64, 128 and 256 px frames. Check
 
 ## Rebuild the assets
 
-The following commands assume a sibling checkout of `Real-Fruit-Snacks/rfs-brand` v3.1.2. Use the brand kit’s Python dependencies for rendering. Run the font step with the versions pinned in `docs/art/requirements.txt`.
+The following commands assume a sibling checkout of `Real-Fruit-Snacks/rfs-brand` v3.3.2. Use the brand kit’s Python dependencies for rendering. Run the font step with the versions pinned in `docs/art/requirements.txt`.
 
 ```powershell
 python docs/art/build-fonts.py
@@ -29,7 +31,7 @@ python ../rfs-brand/tools/make-cover.py docs/assets/cover.toml --out docs/assets
 
 For each alternate tray state, run the icon generator with its source, a temporary output directory and the matching `--desktop-ico` path. Only the primary icon is used for browser tabs and installed web shortcuts.
 
-The website and both covers use the same `docs/assets/transfer.svg` foreground. `tools/cover.py` builds the two intermediate landscapes. Only the theme-aware README SVGs and the dark social PNG are distributed. The native status window and the website also share the two Afterglow stills.
+The website and both covers use the same `docs/assets/transfer.svg` foreground. `tools/cover.py` builds the two intermediate landscapes. Keep the dark and light SVGs, their matching reduced-motion PNGs and the dark social PNG. The silhouettes sit in front of the sweeping beam so that the wings stay legible. The native status window and the website also share the two Afterglow stills.
 
 ## Checks
 

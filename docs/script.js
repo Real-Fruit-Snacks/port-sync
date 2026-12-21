@@ -11,29 +11,53 @@ function setTheme(name) {
   $('[name=color-scheme]').content = name;
   $('[name=theme-color]').content = name === 'light' ? '#F5F7F9' : '#050507';
   themeButton.ariaLabel = themeButton.title = name === 'light' ? 'Use dark theme' : 'Use light theme';
-
 }
-themeButton.addEventListener('click', async () => {
-  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+let desiredTheme = root.dataset.theme;
+let changingTheme = false;
+
+async function renderTheme() {
+  if (changingTheme) return;
+  changingTheme = true;
   try {
-    localStorage.setItem('rfs-theme', next);
-    localStorage.setItem('color-scheme', next);
+    // Keep a single reveal in flight. Rapid input only changes the destination.
+    while (desiredTheme !== root.dataset.theme) {
+      const next = desiredTheme;
+      if (reduced.matches || !document.startViewTransition || document.hidden) {
+        setTheme(next);
+        break;
+      }
+      const rect = themeButton.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y)));
+      const transition = document.startViewTransition(() => setTheme(next));
+      try {
+        await transition.ready;
+        root.animate({clipPath: [0,radius].map(r => 'circle(' + r + 'px at ' + x + 'px ' + y + 'px)')},
+          {duration: 440, easing: 'ease-out', pseudoElement: '::view-transition-new(root)'});
+      } catch { /* A hidden page can skip the reveal. */ }
+      await transition.finished;
+    }
+  } catch {
+    setTheme(desiredTheme);
+  } finally {
+    changingTheme = false;
+  }
+}
+themeButton.addEventListener('click', () => {
+  desiredTheme = desiredTheme === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem('rfs-theme', desiredTheme);
+    localStorage.setItem('color-scheme', desiredTheme);
   } catch {}
-  if (reduced.matches || !document.startViewTransition) return setTheme(next);
-  const rect = themeButton.getBoundingClientRect();
-  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-  const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y)));
-  const transition = document.startViewTransition(() => setTheme(next));
-  try {
-    await transition.ready;
-    root.animate({clipPath: [0,radius].map(r => `circle(${r}px at ${x}px ${y}px)`)},
-      {duration: 440, easing: 'ease-out', pseudoElement: '::view-transition-new(root)'});
-  } catch { /* A second click can supersede the transition. */ }
+  renderTheme();
 });
 window.addEventListener('storage', e => {
-  if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)
-      && root.dataset.theme !== e.newValue) setTheme(e.newValue);
+  if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)) {
+    desiredTheme = e.newValue;
+    if (!changingTheme) setTheme(desiredTheme);
+  }
 });
+
 setTheme(root.dataset.theme);
 
 // Only sample data is used here. The preview has no access to either application.
@@ -61,13 +85,23 @@ const stages = {
 const stage = $('#stage');
 const replay = $('#replay');
 const options = document.querySelectorAll('[data-state]');
+// Size the preview using the complete set of states at the reader's text size.
+const states = Object.values(stages);
+const stateLabel = (selector, field) =>
+  RFS.reserveLabel($(selector), ...states.map(state => state[field]));
+const title = stateLabel('#state-title', 'title');
+const signal = stateLabel('#result', 'result');
+const line = stateLabel('#sample', 'line');
+const hint = stateLabel('#hint', 'hint');
+const caption = RFS.reserveLabel($('#caption'), 'Last known port');
+const replayLabel = RFS.reserveLabel(replay.querySelector('span'), 'Stop replay');
 let nextFrame;
 let motion;
 
 function stopReplay() {
   clearTimeout(nextFrame);
   nextFrame = undefined;
-  replay.querySelector('span').textContent = 'Simulate reconnect';
+  replayLabel.textContent = 'Simulate reconnect';
 }
 
 function showStage(key) {
@@ -76,14 +110,14 @@ function showStage(key) {
   options.forEach(button => button.setAttribute('aria-pressed', button.dataset.state === key));
   stage.dataset.view = key;
   $('#tray-icon').src = s.icon;
-  $('#state-title').textContent = s.title;
-  $('#result').textContent = s.result;
+  title.textContent = s.title;
+  signal.textContent = s.result;
   $('#vpn-port').textContent = s.vpn;
   $('#client-port').textContent = s.client;
   const last = key === 'attention' || key === 'waiting';
-  $('#caption').textContent = last ? 'Last known port' : 'Listening port';
-  $('#sample').textContent = s.line;
-  $('#hint').textContent = s.hint;
+  caption.textContent = last ? 'Last known port' : 'Listening port';
+  line.textContent = s.line;
+  hint.textContent = s.hint;
   $('#announcement').textContent = s.title + '. ' + s.hint;
   if (!reduced.matches && key === 'changed') {
     motion = $('#client-port').animate([
@@ -104,7 +138,7 @@ replay.addEventListener('click', () => {
   }
   if (reduced.matches) return showStage('changed');
   showStage('waiting');
-  replay.querySelector('span').textContent = 'Stop replay';
+  replayLabel.textContent = 'Stop replay';
   nextFrame = setTimeout(() => {
     stopReplay();
     showStage('changed');
@@ -130,7 +164,28 @@ const samples = {
   quit: [run('quit'), 'Stop the tray app. To restart it, search for port-sync in the Start menu.']
 };
 const command = $('#command');
+// Size the code area with the same token styles as the visible example.
+function tokens(parts, measuring = false) {
+  return parts.map(([type, value]) => {
+    const token = document.createElement('span');
+    token.className = 'rfs-tok-' + type;
+    if (measuring) token.dataset.measure = value;
+    else token.textContent = value;
+    return token;
+  });
+}
+for (const [parts] of Object.values(samples)) {
+  const size = document.createElement('code');
+  size.setAttribute('aria-hidden', 'true');
+  size.append(...tokens(parts, true));
+  command.after(size);
+}
+
 const copy = $('#copy');
+const blocked = '[i] Clipboard unavailable. Copy the selected command manually.';
+const copyLabel = RFS.reserveLabel(copy.querySelector('span'), 'Copied');
+const help = RFS.reserveLabel($('#help'), ...Object.values(samples).map(sample => sample[1]), blocked);
+let instruction = samples.install[1];
 const result = $('#copy-result');
 const cmdButtons = document.querySelectorAll('[data-cmd]');
 let copyTimer;
@@ -139,22 +194,18 @@ let request = 0;
 function resetCopy() {
   clearTimeout(copyTimer);
   request++;
-  copy.querySelector('span').textContent = 'Copy command';
-  result.classList.remove('visually-hidden');
+  copyLabel.textContent = 'Copy command';
+  help.textContent = instruction;
   result.textContent = '';
 }
 
 cmdButtons.forEach(button => button.addEventListener('click', () => {
   resetCopy();
   cmdButtons.forEach(b => b.setAttribute('aria-pressed', b === button));
-  const [parts, hint] = samples[button.dataset.cmd];
-  command.replaceChildren(...parts.map(([type, value]) => {
-    const token = document.createElement('span');
-    token.className = 'rfs-tok-' + type;
-    token.textContent = value;
-    return token;
-  }));
-  $('#help').textContent = hint;
+  const [parts, description] = samples[button.dataset.cmd];
+  command.replaceChildren(...tokens(parts));
+  instruction = description;
+  help.textContent = instruction;
 }));
 
 copy.addEventListener('click', async () => {
@@ -163,8 +214,7 @@ copy.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(command.textContent);
     if (id !== request) return;
-    copy.querySelector('span').textContent = 'Copied';
-    result.classList.add('visually-hidden');
+    copyLabel.textContent = 'Copied';
     result.textContent = '[ok] Command copied';
     copyTimer = setTimeout(resetCopy, 2500);
   } catch {
@@ -174,7 +224,7 @@ copy.addEventListener('click', async () => {
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    result.textContent = '[i] Clipboard unavailable. Copy the selected command manually.';
+    help.textContent = blocked;
   }
 });
 })();

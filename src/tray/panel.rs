@@ -169,18 +169,18 @@ unsafe fn create() -> HWND {
         return h;
     }
     WINDOW.set(h);
-    // The picker comes before the actions, so it is first in the tab order as on screen. The
-    // copy button stays hidden until AI access is on.
+    // Keep the visual and tab order in sync. The prompt has a permanent slot
+    // but Windows skips the disabled button until access is on.
     let first = [(ID_REPORT, "Port status"), (ID_ADAPTER, "VPN adapter"), (ID_AI, "AI access"), (ID_PROMPT, prompt_label(false))];
     for (id, label) in first.into_iter().chain(ACTIONS) {
         const SS_OWNERDRAW: u32 = 13;
         let (kind, style) = if id == ID_REPORT { ("STATIC", SS_OWNERDRAW) } else { ("BUTTON", WS_TABSTOP | BS_OWNERDRAW as u32) };
-        let visible = if id == ID_PROMPT { 0 } else { WS_VISIBLE };
+        let disabled = if id == ID_PROMPT { WS_DISABLED } else { 0 };
         let child = CreateWindowExW(
             0,
             w(kind).as_ptr(),
             w(label).as_ptr(),
-            WS_CHILD | visible | style,
+            WS_CHILD | WS_VISIBLE | disabled | style,
             0,
             0,
             1,
@@ -266,12 +266,10 @@ unsafe fn fit(hwnd: HWND, dpi: u32, origin: Option<RECT>) {
 
 unsafe fn layout(hwnd: HWND) {
     MoveWindow(GetDlgItem(hwnd, ID_REPORT as i32), 0, 0, px(WIDTH), px(262), 1);
-    // The picker spans two columns. The AI access switch fills the third, and shares it with
-    // the copy button while access is on.
+    // Keep the same three stops when a refresh changes AI access or copy feedback.
     MoveWindow(GetDlgItem(hwnd, ID_ADAPTER as i32), px(22), px(266), px(350) - px(22), px(44), 1);
-    let right = if AI_ON.get() { 470 } else { 518 };
-    MoveWindow(GetDlgItem(hwnd, ID_AI as i32), px(358), px(266), px(right) - px(358), px(44), 1);
-    MoveWindow(GetDlgItem(hwnd, ID_PROMPT as i32), px(476), px(266), px(518) - px(476), px(44), 1);
+    MoveWindow(GetDlgItem(hwnd, ID_AI as i32), px(358), px(266), px(468) - px(358), px(44), 1);
+    MoveWindow(GetDlgItem(hwnd, ID_PROMPT as i32), px(474), px(266), px(518) - px(474), px(44), 1);
     for (i, (id, _)) in ACTIONS.iter().enumerate() {
         let x = 22 + (i as i32 % 3) * 168;
         let y = 318 + (i as i32 / 3) * 52;
@@ -339,17 +337,19 @@ unsafe fn refresh(hwnd: HWND) {
     let switch = GetDlgItem(hwnd, ID_AI as i32);
     let copy = GetDlgItem(hwnd, ID_PROMPT as i32);
     let on = crate::config::mcp_on(&st.settings);
-    if on != AI_ON.get() {
-        AI_ON.set(on);
-        if !on && GetFocus() == copy {
+    AI_ON.set(on);
+    if !on {
+        if GetFocus() == copy {
             SetFocus(switch);
         }
-        ShowWindow(copy, if on { SW_SHOWNA } else { SW_HIDE });
-        layout(hwnd);
+        if PROMPT_COPIED.replace(false) {
+            KillTimer(hwnd, 2);
+        }
     }
+    EnableWindow(copy, i32::from(on));
     retitle(switch, ai_label(on));
     InvalidateRect(switch, null(), 0);
-    retitle(copy, prompt_label(PROMPT_COPIED.get()));
+    retitle(copy, if on { prompt_label(PROMPT_COPIED.get()) } else { "Copy AI prompt (AI access off)" });
     InvalidateRect(copy, null(), 0);
     let tip = TIP.get();
     let dark = !hc && !LIGHT.get();
@@ -643,7 +643,7 @@ unsafe fn shown(child: HWND) -> bool {
 
 #[cfg(test)]
 #[test]
-fn the_copy_button_shows_only_with_ai_access_on() {
+fn the_copy_button_has_a_fixed_slot_and_requires_ai_access() {
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -654,15 +654,22 @@ fn the_copy_button_shows_only_with_ai_access_on() {
         let settings = crate::config::Settings { state_dir: t.state(), ..Default::default() };
         let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
         update(status.clone());
-        assert!(!shown(copy), "hidden while AI access is off");
-        let s = client_rect(h, switch);
-        assert_eq!((s.left, s.right), (px(358), px(518)));
+        let bounds = |child| {
+            let r = client_rect(h, child);
+            (r.left, r.top, r.right, r.bottom)
+        };
+        assert!(shown(copy));
+        assert_eq!(IsWindowEnabled(copy), 0);
+        let off = (bounds(switch), bounds(copy));
+        assert_eq!(off.0, (px(358), px(266), px(468), px(310)));
+        assert_eq!(off.1, (px(474), px(266), px(518), px(310)));
+        assert_eq!(GetNextDlgTabItem(h, switch, 0), GetDlgItem(h, ID_SYNC as i32));
         std::fs::write(t.state().join("config.json"), r#"{"mcp": true}"#).unwrap();
         update(status);
         assert!(shown(copy));
-        let (s, c) = (client_rect(h, switch), client_rect(h, copy));
-        assert_eq!((s.left, s.right), (px(358), px(470)));
-        assert_eq!((c.left, c.right, c.top, c.bottom), (px(476), px(518), px(266), px(310)));
+        assert_ne!(IsWindowEnabled(copy), 0);
+        assert_eq!(GetNextDlgTabItem(h, switch, 0), copy);
+        assert_eq!((bounds(switch), bounds(copy)), off);
         assert_eq!(text_of(switch), "AI access: On");
         assert_eq!(text_of(copy), "Copy AI prompt");
         close();
@@ -677,14 +684,13 @@ fn the_copy_button_keeps_the_grid_at_any_scale() {
         assert!(!h.is_null());
         let switch = GetDlgItem(h, ID_AI as i32);
         let copy = GetDlgItem(h, ID_PROMPT as i32);
-        AI_ON.set(true);
-        for dpi in [96, 120, 144, 168] {
+        for dpi in [72, 96, 120, 144, 168, 192, 240, 288] {
             DPI.set(dpi);
             layout(h);
             let (s, c) = (client_rect(h, switch), client_rect(h, copy));
             assert_eq!(s.left, px(358), "at {dpi} dpi");
             assert_eq!(c.right, px(518), "at {dpi} dpi");
-            assert_eq!(c.left - s.right, px(476) - px(470), "at {dpi} dpi");
+            assert_eq!(c.left - s.right, px(474) - px(468), "at {dpi} dpi");
             assert!(c.right <= px(WIDTH));
         }
         close();
@@ -693,7 +699,7 @@ fn the_copy_button_keeps_the_grid_at_any_scale() {
 
 #[cfg(test)]
 #[test]
-fn hiding_the_copy_button_moves_focus_to_the_switch() {
+fn disabling_the_copy_button_restores_focus_and_clears_feedback() {
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -705,12 +711,17 @@ fn hiding_the_copy_button_moves_focus_to_the_switch() {
         let status = Status { outcome: None, proton: None, qbit: None, rebound: None, checked: String::new(), settings };
         update(status.clone());
         SetFocus(copy);
-        if GetFocus() == copy {
-            std::fs::write(t.state().join("config.json"), r#"{"mcp": false}"#).unwrap();
-            update(status);
+        let focused = GetFocus() == copy;
+        PROMPT_COPIED.set(true);
+        std::fs::write(t.state().join("config.json"), r#"{"mcp": false}"#).unwrap();
+        update(status);
+        if focused {
             assert_eq!(GetFocus(), switch);
-            assert!(!shown(copy));
         }
+        assert!(shown(copy));
+        assert_eq!(IsWindowEnabled(copy), 0);
+        assert!(!PROMPT_COPIED.get());
+        assert_eq!(text_of(copy), "Copy AI prompt (AI access off)");
         close();
     }
 }

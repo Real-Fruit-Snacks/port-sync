@@ -69,7 +69,7 @@ Press Ctrl+C to stop watching the log. A one-time sync exits with `0` for a matc
 
 ## AI access (MCP)
 
-Port Sync can let an AI app such as Claude Code or Claude Desktop look at qBittorrent and do everyday management through MCP. It is off until you turn it on. Click **AI access: Off** in the status window, or choose **AI access** in the tray menu. Turning it off refuses the next tool call at once, without restarting the AI app. While it is on, the copy button beside **AI access: On** copies a prompt you can paste into your AI app to connect it to Port Sync.
+Port Sync can let an AI app such as Claude Code or Claude Desktop look at qBittorrent and do everyday management through MCP. It is off until you turn it on. Click **AI access: Off** in the status window, or choose **AI access** in the tray menu. Turning it off refuses the next tool call at once, without restarting the AI app. The copy button next to the switch stays disabled until you turn on AI access. Then it copies a setup prompt you can paste into your AI app.
 
 The AI app starts `port-sync.exe --mcp` itself and talks to it over a pipe. Nothing listens on a network port. For each call, Port Sync logs in to qBittorrent with its saved password and logs out again, so the AI never sees the password.
 
