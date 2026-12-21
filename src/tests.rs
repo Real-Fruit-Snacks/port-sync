@@ -39,6 +39,7 @@ fn settings(t: &TempDir, url: &str) -> Settings {
         recheck_sec: 60,
         notifications: true,
         mcp: false,
+        download_folders: Vec::new(),
     }
 }
 
@@ -887,11 +888,38 @@ fn default_config_reads_back_the_same() {
     let t = TempDir::new("cfg2");
     let mut s = settings(&t, "http://127.0.0.1:8080");
     s.adapter = "ProtonVPN".into();
+    s.download_folders = vec![r"E:\Movies".into()];
     config::write_default_config(&s).unwrap();
     let st = t.state().display().to_string();
     let (back, problems) = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
     assert!(problems.is_empty(), "{:?}", problems);
     assert_eq!(back, s);
+}
+
+#[test]
+fn download_folders_are_read_and_bad_ones_skipped() {
+    let t = TempDir::new("cfg-folders");
+    std::fs::write(t.state().join("config.json"), r#"{"downloadFolders": ["E:\\Movies", "Movies", "e:/tv"]}"#).unwrap();
+    let st = t.state().display().to_string();
+    let (s, problems) = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
+    assert_eq!(s.download_folders, [r"E:\Movies", "e:/tv"]);
+    assert_eq!(problems.len(), 1, "{:?}", problems);
+    assert!(
+        problems[0].contains("\"Movies\"") && problems[0].contains("downloadFolders") && problems[0].contains("skipped"),
+        "{}",
+        problems[0]
+    );
+}
+
+#[test]
+fn download_folders_must_be_a_list() {
+    let t = TempDir::new("cfg-folders-list");
+    std::fs::write(t.state().join("config.json"), r#"{"downloadFolders": "E:\\Movies"}"#).unwrap();
+    let st = t.state().display().to_string();
+    let (s, problems) = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
+    assert!(s.download_folders.is_empty());
+    assert_eq!(problems.len(), 1, "{:?}", problems);
+    assert!(problems[0].contains("downloadFolders"), "{}", problems[0]);
 }
 
 #[test]

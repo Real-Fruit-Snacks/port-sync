@@ -80,6 +80,31 @@ pub struct Fake {
     /// Every request under /api/v2/torrents/: (path, query) for a GET, (path, body) for a POST.
     pub calls: Vec<(String, String)>,
     pub dht_nodes: i64,
+    /// What app/webapiVersion answers, when not the style's own.
+    pub webapi: Option<String>,
+    /// What app/defaultSavePath answers, with the forward slashes qBittorrent uses.
+    pub default_save_path: String,
+    /// What search/plugins answers.
+    pub search_plugins: Vec<serde_json::Value>,
+    /// What search/results answers for every search, as qBittorrent's result objects.
+    pub search_results: Vec<serde_json::Value>,
+    /// Searches never finish by themselves.
+    pub search_running: bool,
+    /// search/start answers 409, as qBittorrent does without Python.
+    pub no_python: bool,
+    /// search/stop answers 500.
+    pub fail_stop: bool,
+    /// search/delete answers 500 this many more times.
+    pub fail_delete: u32,
+    /// search/results answers 500.
+    pub fail_results: bool,
+    /// search/status answers after this long.
+    pub status_delay: Duration,
+    /// Searches started and not yet deleted.
+    pub search_jobs: Vec<i64>,
+    pub next_search_id: i64,
+    /// Every request under /api/v2/search/: (path, query) for a GET, (path, body) for a POST.
+    pub search_calls: Vec<(String, String)>,
     pub sessions: Vec<String>,
     pub logins: u32,
     pub logouts: u32,
@@ -129,7 +154,8 @@ pub fn torrent(hash: &str, name: &str, state: &str) -> serde_json::Value {
 pub const ALPHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const BETA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn form(body: &str) -> HashMap<String, String> {
+/// A form body or query, decoded.
+pub fn form(body: &str) -> HashMap<String, String> {
     body.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (url_decode(k), url_decode(v))).collect()
 }
 
@@ -167,6 +193,19 @@ impl FakeQbit {
             )]),
             calls: Vec::new(),
             dht_nodes: 23,
+            webapi: None,
+            default_save_path: "D:/Downloads".into(),
+            search_plugins: vec![serde_json::json!({"name": "piratebay", "fullName": "The Pirate Bay", "version": "3.3", "enabled": true})],
+            search_results: Vec::new(),
+            search_running: false,
+            no_python: false,
+            fail_stop: false,
+            fail_delete: 0,
+            fail_results: false,
+            status_delay: Duration::ZERO,
+            search_jobs: Vec::new(),
+            next_search_id: 1,
+            search_calls: Vec::new(),
             sessions: Vec::new(),
             logins: 0,
             logouts: 0,
@@ -223,6 +262,12 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
         if path.starts_with("/api/v2/torrents/") {
             s.calls.push((path.clone(), if method == "GET" { query.clone() } else { body.clone() }));
         }
+        if path.starts_with("/api/v2/search/") {
+            s.search_calls.push((path.clone(), if method == "GET" { query.clone() } else { body.clone() }));
+        }
+        let job = |s: &Fake, fields: &HashMap<String, String>| {
+            fields.get("id").and_then(|i| i.parse::<i64>().ok()).filter(|id| s.search_jobs.contains(id))
+        };
         let q = form(&query);
         let json_200 = |v: serde_json::Value| (200u16, "Content-Type: application/json\r\n".to_string(), v.to_string());
         let authed = s.sessions.iter().any(|sid| cookie.split(';').any(|c| c.trim().split_once('=').map(|(_, v)| v) == Some(sid.as_str())));
@@ -275,8 +320,10 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                 serde_json::Value::from(s.interfaces.iter().map(|(n, id)| serde_json::json!({"name": n, "value": id})).collect::<Vec<_>>())
                     .to_string(),
             ),
+            (_, "/api/v2/app/defaultSavePath") if authed => (200, String::new(), s.default_save_path.clone()),
             (_, "/api/v2/app/webapiVersion") if authed => {
-                (200, String::new(), if s.style == Style::V5 { "2.11.4" } else { "2.8.3" }.into())
+                let style = if s.style == Style::V5 { "2.11.4" } else { "2.8.3" };
+                (200, String::new(), s.webapi.clone().unwrap_or_else(|| style.into()))
             }
             (_, "/api/v2/transfer/info") if authed => {
                 let sum = |k: &str| s.torrents.iter().map(|t| t[k].as_i64().unwrap_or(0)).sum::<i64>();
@@ -322,6 +369,43 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                 }
             }
             ("POST", "/api/v2/torrents/add") if authed => (200, String::new(), "Ok.".into()),
+            ("GET", "/api/v2/search/plugins") if authed => json_200(serde_json::Value::from(s.search_plugins.clone())),
+            ("POST", "/api/v2/search/start") if authed && s.no_python => {
+                (409, String::new(), "Python must be installed to use the Search Engine.".into())
+            }
+            ("POST", "/api/v2/search/start") if authed => {
+                let id = s.next_search_id;
+                s.next_search_id += 1;
+                s.search_jobs.push(id);
+                json_200(serde_json::json!({ "id": id }))
+            }
+            ("GET", "/api/v2/search/results") if authed && s.fail_results => (500, String::new(), "Internal Server Error".into()),
+            ("POST", "/api/v2/search/stop") if authed && s.fail_stop => (500, String::new(), "Internal Server Error".into()),
+            ("POST", "/api/v2/search/delete") if authed && s.fail_delete > 0 => {
+                s.fail_delete -= 1;
+                (500, String::new(), "Internal Server Error".into())
+            }
+            ("GET", p @ ("/api/v2/search/status" | "/api/v2/search/results")) if authed => match job(&s, &q) {
+                None => (404, String::new(), "Not Found".into()),
+                Some(id) => {
+                    let status = if s.search_running { "Running" } else { "Stopped" };
+                    let total = s.search_results.len();
+                    json_200(if p.ends_with("status") {
+                        serde_json::json!([{ "id": id, "status": status, "total": total }])
+                    } else {
+                        serde_json::json!({ "status": status, "results": s.search_results, "total": total })
+                    })
+                }
+            },
+            ("POST", p @ ("/api/v2/search/stop" | "/api/v2/search/delete")) if authed => match job(&s, &form(&body)) {
+                None => (404, String::new(), "Not Found".into()),
+                Some(id) => {
+                    if p.ends_with("delete") {
+                        s.search_jobs.retain(|j| *j != id);
+                    }
+                    (200, String::new(), String::new())
+                }
+            },
             ("POST", p) if authed && p.starts_with("/api/v2/torrents/") => {
                 let action = &p["/api/v2/torrents/".len()..];
                 let known: &[&str] = match s.style {
@@ -362,12 +446,16 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             (_, p) if p.starts_with("/api/v2/") => (403, String::new(), "Forbidden".into()),
             _ => (404, String::new(), "Not Found".into()),
         };
+        let delay = if path == "/api/v2/search/status" { s.status_delay } else { Duration::ZERO };
         drop(s);
+        std::thread::sleep(delay);
         let reason = match status {
             200 => "OK",
             204 => "No Content",
             401 => "Unauthorized",
             403 => "Forbidden",
+            409 => "Conflict",
+            500 => "Internal Server Error",
             _ => "Not Found",
         };
         let resp = if status == 204 {

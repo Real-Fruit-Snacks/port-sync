@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- Let the AI search for torrents with the search plugins turned on in qBittorrent, and add a result by its number. The download links stay with Port Sync, and searches aren't logged. On qBittorrent 5.2 and later, a result that links to a page on the plugin's site is fetched through that plugin.
+- Let the AI save a download into qBittorrent's default folder, into one of the folders listed in `downloadFolders` in `config.json`, or into a folder inside one. Other folders are refused, so text in a torrent's name can't steer a download into, say, the Startup folder, and Windows' system and app folders are refused even inside an allowed one.
+
 ## [3.2.0] - 2026-12-20
 
 Port Sync now keeps qBittorrent on your VPN adapter, and you can pick that adapter in the status window. With AI access turned on, an AI app can check the port sync and manage your torrents.

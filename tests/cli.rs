@@ -141,7 +141,7 @@ fn mcp_over_pipes() {
     let ids: Vec<&serde_json::Value> = replies.iter().map(|r| &r["id"]).collect();
     assert_eq!(ids, [&serde_json::json!(1), &serde_json::json!(2), &serde_json::json!(3), &serde_json::Value::Null]);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "port-sync");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 10);
     assert_eq!(replies[2]["result"]["isError"], true);
     assert_eq!(
         replies[2]["result"]["content"][0]["text"],
