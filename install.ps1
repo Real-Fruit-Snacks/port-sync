@@ -38,8 +38,6 @@ function Install-RfsPortSync {
     # Run as a file (from the offline zip, or a clone), this function knows its file; under
     # 'irm | iex' it has none, so that path downloads.
     $self = $PSCommandPath
-    $uninstallLine = '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Real-Fruit-Snacks/port-sync/main/install.ps1))) -Uninstall'
-    if ($self) { $uninstallLine = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$self`" -Uninstall" }
 
     # port-sync.exe is a Windows (not console) program, so the sign-in start shows no window.
     # Piping its output makes PowerShell wait for it and set $LASTEXITCODE.
@@ -74,6 +72,13 @@ function Install-RfsPortSync {
             Say 'The UAC prompt was declined or failed.' -Status x
             return $false
         }
+    }
+
+    # The SHA-256 a SHA256SUMS.txt lists for a file, or '' when it lists none
+    function Get-ListedHash([string]$Sums, [string]$Name) {
+        $line = @(Get-Content -LiteralPath $Sums | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($Name) + '\s*$') })
+        if ($line) { return ($line[0] -split '\s+')[0].ToLower() }
+        return ''
     }
 
     # 2.x and 1.x ran from a scheduled task. Task Scheduler wants admin rights to remove one, so
@@ -146,48 +151,56 @@ foreach (`$n in '$taskName', '$legacyTask') {
 
     # 1. The program, checked before anything else changes
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-    $tmp = Join-Path $dir 'port-sync.new.exe'   # .exe, so the check below runs it rather than opening it
+    $tmp  = Join-Path $dir 'port-sync.new.exe'   # .exe, so the check below runs it rather than opening it
+    $sums = Join-Path $dir 'SHA256SUMS.txt.download'
     if (-not $Source -and $self) {
         $beside = Join-Path (Split-Path -Parent $self) 'port-sync.exe'
         if (Test-Path -LiteralPath $beside) { $Source = $beside; Say "installing $beside" }
     }
-    if ($Source) {
-        Copy-Item -LiteralPath $Source -Destination $tmp -Force
-        try { Unblock-File -LiteralPath $tmp } catch { }   # a file from a downloaded zip keeps the internet mark
-    } else {
-        # Windows PowerShell 5.1 on older builds still defaults to TLS 1.0; GitHub needs 1.2.
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $sums = Join-Path $dir 'SHA256SUMS.txt.download'
-        Invoke-WebRequest -Uri "$release/port-sync.exe" -OutFile $tmp -UseBasicParsing
-        Invoke-WebRequest -Uri "$release/SHA256SUMS.txt" -OutFile $sums -UseBasicParsing
-        $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?port-sync\.exe\s*$' })
-        Remove-Item -LiteralPath $sums -Force
-        $want = if ($line) { ($line[0] -split '\s+')[0].ToLower() } else { '' }
-        $have = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLower()
-        if (-not $want -or $want -ne $have) {
-            Remove-Item -LiteralPath $tmp -Force
-            Say "The download doesn't match the release's SHA256SUMS.txt. Nothing changed." -Status x; return
+    try {
+        if ($Source) {
+            Copy-Item -LiteralPath $Source -Destination $tmp -Force
+            try { Unblock-File -LiteralPath $tmp } catch { }   # a file from a downloaded zip keeps the internet mark
+            # Saved next to the release's SHA256SUMS.txt: check it, as a download is
+            $file   = Get-Item -LiteralPath $Source
+            $listed = Join-Path $file.DirectoryName 'SHA256SUMS.txt'
+            $want   = if (Test-Path -LiteralPath $listed) { Get-ListedHash $listed $file.Name } else { '' }
+            if ($want -and $want -ne (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash) {
+                Say "$($file.Name) doesn't match the SHA256SUMS.txt next to it. Nothing changed." -Status x; return
+            }
+        } else {
+            # Windows PowerShell 5.1 on older builds still defaults to TLS 1.0; GitHub needs 1.2.
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri "$release/port-sync.exe" -OutFile $tmp -UseBasicParsing
+            Invoke-WebRequest -Uri "$release/SHA256SUMS.txt" -OutFile $sums -UseBasicParsing
+            $want = Get-ListedHash $sums 'port-sync.exe'
+            if (-not $want -or $want -ne (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash) {
+                Say "The download doesn't match the release's SHA256SUMS.txt. Nothing changed." -Status x; return
+            }
         }
-    }
-    $ver = ''
-    try { $ver = (@(& $tmp --version | ForEach-Object { "$_" }) -join ' ').Trim() } catch { }
-    if ($ver -notmatch '^port-sync (\S+)$') {
-        Remove-Item -LiteralPath $tmp -Force
-        Say "That file isn't port-sync.exe. Nothing changed." -Status x; return
-    }
-    $newVersion = $Matches[1]
+        $ver = ''
+        try { $ver = (@(& $tmp --version | ForEach-Object { "$_" }) -join ' ').Trim() } catch { }
+        if ($ver -notmatch '^port-sync (\S+)$') {
+            Say "That file isn't port-sync.exe. Nothing changed." -Status x; return
+        }
+        $newVersion = $Matches[1]
 
-    # 2. Stop what runs now: this version's tray, and 2.x's scheduled task
-    if ($oldTasks) {
-        Say "removing the old scheduled task ($($oldTasks -join ', ')); Windows asks for admin rights for that"
-        if (-not (Invoke-Elevated $removeTasks)) {
-            Remove-Item -LiteralPath $tmp -Force
-            Say "The old task is still present. Review the permission request before trying again." -Status x; return
+        # 2. Stop what runs now: this version's tray, and 2.x's scheduled task
+        if ($oldTasks) {
+            Say "removing the old scheduled task ($($oldTasks -join ', ')); Windows asks for admin rights for that"
+            if (-not (Invoke-Elevated $removeTasks)) {
+                Say "The old task is still present. Review the permission request before trying again." -Status x; return
+            }
+            Start-Sleep -Seconds 2   # let the stopped script release sync.log
         }
-        Start-Sleep -Seconds 2   # let the stopped script release sync.log
+        Exit-RunningTray
+        Move-Item -LiteralPath $tmp -Destination $target -Force
+    } finally {
+        # Refused, failed or stopped with Ctrl+C: leave no download behind
+        foreach ($f in $tmp, $sums) {
+            if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+        }
     }
-    Exit-RunningTray
-    Move-Item -LiteralPath $tmp -Destination $target -Force
     Say "installed port-sync $newVersion to $target" -Status ok
     $config = Join-Path $dir 'config.json'
     if ($oldSettings.Count -and -not (Test-Path -LiteralPath $config)) {
@@ -268,6 +281,9 @@ foreach (`$n in '$taskName', '$legacyTask') {
     Write-Host ''
     Say "log:       Get-Content `"$dir\sync.log`" -Wait -Tail 20"
     Say "one sync:  & `"$target`" --once | Write-Output"
+    # The installer from this version's tag, so later changes to the main branch don't alter it
+    $uninstallLine = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Real-Fruit-Snacks/port-sync/v$newVersion/install.ps1))) -Uninstall"
+    if ($self) { $uninstallLine = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$self`" -Uninstall" }
     Say "uninstall: $uninstallLine"
     if ($newPassword -and -not $ok -and $NoPrompt -and $env:GITHUB_ACTIONS -ne 'true') { Say 'Set the password above in qBittorrent before you sync.' }
 }
