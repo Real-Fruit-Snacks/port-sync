@@ -32,6 +32,8 @@ cargo test                      # the sync against a stand-in Web UI, and the bu
 cargo build --release           # target\release\port-sync.exe
 ```
 
+While you work, `cargo build --profile fast` writes `target\fast\port-sync.exe` with the same optimization. After an edit it takes about 3 s where the release build takes 30 s, for a slightly larger program. Check the release build before you open a PR.
+
 The tests also run against a real qBittorrent when you point them at a throwaway Web UI; they change its listening port, so don't use the one you torrent with. On Linux or WSL with `qbittorrent-nox`:
 
 ```sh
