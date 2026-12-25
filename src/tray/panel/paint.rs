@@ -210,11 +210,8 @@ impl Drop for Scene {
 
 unsafe fn decode(dc: HDC, width: i32, height: i32) -> Option<Scene> {
     let light = LIGHT.get();
-    let bytes: &[u8] = if light {
-        include_bytes!("../../../docs/assets/afterglow-light-static.png")
-    } else {
-        include_bytes!("../../../docs/assets/afterglow-dark-static.png")
-    };
+    let bytes: &[u8] =
+        if light { include_bytes!("../../../assets/afterglow-light.jpg") } else { include_bytes!("../../../assets/afterglow-dark.jpg") };
     let input = GdiplusStartupInput { GdiplusVersion: 1, SuppressExternalCodecs: 1, ..zeroed() };
     let mut token = 0;
     if GdiplusStartup(&mut token, &input, null_mut()) != 0 {
@@ -448,6 +445,30 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {
     }
     DeleteObject(frame);
     DeleteDC(mem);
+}
+
+#[cfg(test)]
+#[test]
+fn both_landscapes_load_with_the_built_in_decoder() {
+    let previous = LIGHT.get();
+    unsafe {
+        let screen = GetDC(null_mut());
+        let mut skies = Vec::new();
+        for light in [false, true] {
+            LIGHT.set(light);
+            let scene = decode(screen, 196, 98).expect("the landscape is drawn");
+            let dc = CreateCompatibleDC(screen);
+            let old = SelectObject(dc, scene.bitmap);
+            let pixels: std::collections::HashSet<u32> = (0..98 * 196).map(|i| GetPixel(dc, i % 196, i / 196)).collect();
+            skies.push(GetPixel(dc, 4, 4));
+            SelectObject(dc, old);
+            DeleteDC(dc);
+            assert!(pixels.len() > 500, "only {} colours", pixels.len());
+        }
+        ReleaseDC(null_mut(), screen);
+        assert_ne!(skies[0], skies[1]);
+    }
+    LIGHT.set(previous);
 }
 
 #[cfg(test)]

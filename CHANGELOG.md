@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Changed
+
+- The program is about a quarter smaller. The status window's landscapes are now stored as high-quality JPEGs.
+
 ## [3.3.1] - 2026-12-20
 
 Keep controls in reach as the connection changes and make status messages easier to read on high-DPI displays.
