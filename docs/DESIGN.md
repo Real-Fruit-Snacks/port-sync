@@ -31,13 +31,13 @@ python ../rfs-brand/tools/make-cover.py docs/assets/cover.toml --out docs/assets
 
 For each alternate tray state, run the icon generator with its source, a temporary output directory and the matching `--desktop-ico` path. Only the primary icon is used for browser tabs and installed web shortcuts.
 
-The website and both covers use the same `docs/assets/transfer.svg` foreground. `tools/cover.py` builds the two intermediate landscapes. Keep the dark and light SVGs, their matching reduced-motion PNGs and the dark social PNG. The silhouettes sit in front of the sweeping beam so that the wings stay legible. The native status window and the website also share the two Afterglow stills. The window embeds JPEG copies, `assets/afterglow-dark.jpg` and `assets/afterglow-light.jpg`, because the PNGs made up half of the program. After changing a PNG in `docs/assets`, write its copy again with Pillow:
+The website and both covers use the same `docs/assets/transfer.svg` foreground. `tools/cover.py` builds the two intermediate landscapes. Keep the dark and light SVGs, their matching reduced-motion PNGs and the dark social PNG. The silhouettes sit in front of the sweeping beam so that the wings stay legible. The native status window and the website also share the two Afterglow stills. The website loads them as AVIF, with the PNGs for browsers that cannot. The window embeds JPEG copies from `assets/`, because the PNGs made up half of the program. After changing a PNG in `docs/assets`, write its copies again with Pillow:
 
 ```powershell
-python -c "from PIL import Image; [Image.open(f'docs/assets/afterglow-{m}-static.png').convert('RGB').save(f'assets/afterglow-{m}.jpg', quality=95, subsampling=0, optimize=True, progressive=True) for m in ('dark', 'light')]"
+python -c "from PIL import Image; [(i := Image.open(f'docs/assets/afterglow-{m}-static.png').convert('RGB'), i.save(f'assets/afterglow-{m}.jpg', quality=95, subsampling=0, optimize=True, progressive=True), i.save(f'docs/assets/afterglow-{m}-static.avif', quality=90, subsampling='4:4:4', speed=4)) for m in ('dark', 'light')]"
 ```
 
-Keep quality 95 without chroma subsampling. Lower settings leave blocks in the sky and shift the blues.
+Keep these qualities without chroma subsampling. Lower settings leave blocks in the sky and shift the blues.
 
 ## Checks
 
