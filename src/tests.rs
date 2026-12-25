@@ -102,10 +102,11 @@ impl RealQbit {
         Some(RealQbit { url: url.trim_end_matches('/').to_string(), password })
     }
     fn session(&self) -> (ureq::Agent, String) {
-        let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).build();
-        let r =
-            a.post(&format!("{}/api/v2/auth/login", self.url)).send_form(&[("username", "admin"), ("password", &self.password)]).unwrap();
-        let cookie = r.all("set-cookie").iter().filter_map(|c| c.split(';').next()).collect::<Vec<_>>().join("; ");
+        let a = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).proxy(None).build().new_agent();
+        let login = format!("{}/api/v2/auth/login", self.url);
+        let r = a.post(login).send_form([("username", "admin"), ("password", self.password.as_str())]).unwrap();
+        let set = r.headers().get_all("set-cookie").iter();
+        let cookie = set.filter_map(|c| c.to_str().ok()?.split(';').next()).collect::<Vec<_>>().join("; ");
         (a, cookie)
     }
 }
@@ -119,17 +120,15 @@ impl Qbit for RealQbit {
     }
     fn set_listen_port(&self, port: i64) {
         let (a, c) = self.session();
-        a.post(&format!("{}/api/v2/app/setPreferences", self.url))
-            .set("Cookie", &c)
-            .send_form(&[("json", &format!("{{\"listen_port\":{}}}", port))])
+        a.post(format!("{}/api/v2/app/setPreferences", self.url))
+            .header("Cookie", &c)
+            .send_form([("json", format!("{{\"listen_port\":{}}}", port))])
             .unwrap();
     }
     fn prefs(&self) -> (i64, bool, bool) {
         let (a, c) = self.session();
-        let v: serde_json::Value = serde_json::from_str(
-            &a.get(&format!("{}/api/v2/app/preferences", self.url)).set("Cookie", &c).call().unwrap().into_string().unwrap(),
-        )
-        .unwrap();
+        let mut r = a.get(format!("{}/api/v2/app/preferences", self.url)).header("Cookie", &c).call().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap()).unwrap();
         (v["listen_port"].as_i64().unwrap(), v["random_port"].as_bool().unwrap(), v["upnp"].as_bool().unwrap())
     }
 }

@@ -37,14 +37,12 @@ fn tls_reason(text: &str) -> Option<String> {
 }
 
 /// Why the secure connection failed, when that is what failed.
-#[cfg(windows)]
-fn tls_failure(t: &ureq::Transport) -> Option<String> {
-    tls_reason(&std::error::Error::source(t)?.downcast_ref::<native_tls::Error>()?.to_string())
-}
-
-#[cfg(not(windows))]
-fn tls_failure(_: &ureq::Transport) -> Option<String> {
-    None
+fn tls_failure(e: &ureq::Error) -> Option<String> {
+    match e {
+        #[cfg(windows)]
+        ureq::Error::NativeTls(e) => tls_reason(&e.to_string()),
+        _ => None,
+    }
 }
 
 /// An adapter from qBittorrent's networkInterfaceList: the Windows name and qBittorrent's ID.
@@ -70,73 +68,90 @@ pub struct Session {
 }
 
 fn agent() -> ureq::Agent {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(concat!("port-sync/", env!("CARGO_PKG_VERSION")));
-    // ureq refuses every https address until it is given a TLS connector.
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent(concat!("port-sync/", env!("CARGO_PKG_VERSION")))
+        // An error status is an answer: a refused login, or a reason in the body.
+        .http_status_as_error(false)
+        // ureq reads HTTP_PROXY by default. The password goes to the Web UI and nowhere else.
+        .proxy(None);
+    // SChannel, with the certificates Windows trusts.
     #[cfg(windows)]
-    let agent = match native_tls::TlsConnector::new() {
-        Ok(tls) => agent.tls_connector(std::sync::Arc::new(tls)),
-        Err(_) => agent,
-    };
-    agent.build()
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    config.build().new_agent()
 }
 
-fn cookie_pairs(resp: &ureq::Response) -> String {
-    resp.all("set-cookie")
+type Response = ureq::http::Response<ureq::Body>;
+
+fn cookie_pairs(resp: &Response) -> String {
+    resp.headers()
+        .get_all("set-cookie")
         .iter()
-        .filter_map(|c| c.split(';').next())
+        .filter_map(|c| c.to_str().ok()?.split(';').next())
         .map(|c| c.trim())
         .filter(|c| c.contains('=') && !c.ends_with('='))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-fn describe(path: &str, e: ureq::Error) -> String {
-    match e {
-        ureq::Error::Status(code, _) => format!("qBittorrent answered {} to {}", code, path),
-        ureq::Error::Transport(t) => format!("{} failed: {}", path, t),
+/// The answer, unless nothing answered or its status is an error.
+fn answered(path: &str, r: Result<Response, ureq::Error>) -> Result<Response, String> {
+    match r {
+        Ok(r) if r.status().as_u16() >= 400 => Err(format!("qBittorrent answered {} to {}", r.status().as_u16(), path)),
+        Ok(r) => Ok(r),
+        Err(e) => Err(format!("{} failed: {}", path, e)),
     }
+}
+
+fn body_text(path: &str, mut r: Response) -> Result<String, String> {
+    r.body_mut().read_to_string().map_err(|e| format!("{}: {}", path, e))
 }
 
 pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginError> {
     let a = agent();
-    match a.post(&format!("{}/api/v2/auth/login", base)).send_form(&[("username", user), ("password", password)]) {
-        Ok(r) => {
+    match a.post(format!("{}/api/v2/auth/login", base)).send_form([("username", user), ("password", password)]) {
+        // Any HTTP error (401, 403) means it answered: a bad login or a ban.
+        Ok(r) if r.status().as_u16() >= 400 => Err(LoginError::Rejected),
+        Ok(mut r) => {
             let cookies = cookie_pairs(&r);
             // qBittorrent 4.x answers 200 "Ok." / 200 "Fails."; 5.x answers an empty 204.
-            let body = r.into_string().unwrap_or_default();
+            let body = r.body_mut().read_to_string().unwrap_or_default();
             if body.contains("Fails") {
                 return Err(LoginError::Rejected);
             }
             Ok(Session { agent: a, base: base.to_string(), cookies })
         }
-        // Any HTTP error (401, 403) means it answered: a bad login or a ban.
-        Err(ureq::Error::Status(..)) => Err(LoginError::Rejected),
-        Err(ureq::Error::Transport(t)) => Err(tls_failure(&t).map_or(LoginError::Unreachable, LoginError::Tls)),
+        Err(e) => Err(tls_failure(&e).map_or(LoginError::Unreachable, LoginError::Tls)),
     }
 }
 
 impl Session {
-    fn get(&self, path: &str) -> ureq::Request {
-        let r = self.agent.get(&format!("{}{}", self.base, path));
+    fn get(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        let r = self.agent.get(format!("{}{}", self.base, path));
         if self.cookies.is_empty() {
             r
         } else {
-            r.set("Cookie", &self.cookies)
+            r.header("Cookie", &self.cookies)
         }
     }
 
-    fn post(&self, path: &str) -> ureq::Request {
-        let r = self.agent.post(&format!("{}{}", self.base, path));
+    fn post(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+        let r = self.agent.post(format!("{}{}", self.base, path));
         if self.cookies.is_empty() {
             r
         } else {
-            r.set("Cookie", &self.cookies)
+            r.header("Cookie", &self.cookies)
         }
     }
 
     /// A GET's body as text. `path` may carry a query.
     pub fn get_text(&self, path: &str) -> Result<String, String> {
-        self.get(path).call().map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))
+        body_text(path, answered(path, self.get(path).call())?)
     }
 
     pub fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
@@ -145,38 +160,35 @@ impl Session {
 
     /// Like `get_json`, giving up after `limit` instead of the usual 20 seconds.
     pub fn get_json_within(&self, path: &str, limit: Duration) -> Result<serde_json::Value, String> {
-        let text =
-            self.get(path).timeout(limit).call().map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))?;
+        let request = self.get(path).config().timeout_global(Some(limit)).build();
+        let text = body_text(path, answered(path, request.call())?)?;
         serde_json::from_str(&text).map_err(|_| format!("{} did not answer JSON", path))
     }
 
     /// A form POST's HTTP status: 200, or the error status qBittorrent answered. Err only when
     /// nothing answered.
     pub fn post_form_status(&self, path: &str, fields: &[(&str, &str)]) -> Result<u16, String> {
-        match self.post(path).send_form(fields) {
-            Ok(r) => Ok(r.status()),
-            Err(ureq::Error::Status(code, _)) => Ok(code),
-            Err(e) => Err(describe(path, e)),
+        match self.post(path).send_form(fields.iter().copied()) {
+            Ok(r) => Ok(r.status().as_u16()),
+            Err(e) => Err(format!("{} failed: {}", path, e)),
         }
     }
 
     /// A form POST; the body of the answer.
     pub fn post_form(&self, path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
-        self.post(path).send_form(fields).map_err(|e| describe(path, e))?.into_string().map_err(|e| format!("{}: {}", path, e))
+        body_text(path, answered(path, self.post(path).send_form(fields.iter().copied()))?)
     }
 
     /// Like `post_form`, but a 409 answer gives qBittorrent's own reason, such as "Python must
     /// be installed to use the Search Engine."
     pub fn post_form_reason(&self, path: &str, fields: &[(&str, &str)]) -> Result<String, String> {
-        match self.post(path).send_form(fields) {
-            Ok(r) => r.into_string().map_err(|e| format!("{}: {}", path, e)),
-            Err(ureq::Error::Status(409, r)) => Err(r
-                .into_string()
+        match self.post(path).send_form(fields.iter().copied()) {
+            Ok(r) if r.status().as_u16() == 409 => Err(body_text(path, r)
                 .ok()
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| format!("qBittorrent answered 409 to {}", path))),
-            Err(e) => Err(describe(path, e)),
+            r => body_text(path, answered(path, r)?),
         }
     }
 
@@ -228,7 +240,7 @@ impl Session {
     pub fn set_interface(&self, value: &str) -> Result<(), String> {
         let path = "/api/v2/app/setPreferences";
         let json = serde_json::json!({ "current_network_interface": value }).to_string();
-        self.post(path).send_form(&[("json", &json)]).map_err(|e| describe(path, e))?;
+        self.post_form(path, &[("json", &json)])?;
         Ok(())
     }
 
@@ -236,14 +248,14 @@ impl Session {
     pub fn set_port(&self, port: u32) -> Result<(), String> {
         let path = "/api/v2/app/setPreferences";
         let json = format!("{{\"listen_port\":{},\"random_port\":false,\"upnp\":false}}", port);
-        self.post(path).send_form(&[("json", &json)]).map_err(|e| describe(path, e))?;
+        self.post_form(path, &[("json", &json)])?;
         Ok(())
     }
 
     /// Each check logs in; log out again so qBittorrent doesn't hold an hour-long session
     /// per check.
     pub fn logout(&self) {
-        let _ = self.post("/api/v2/auth/logout").send_string("");
+        let _ = self.post("/api/v2/auth/logout").send_empty();
     }
 }
 
