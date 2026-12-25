@@ -28,6 +28,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn attach_console() {
     #[cfg(windows)]
+    // SAFETY: plain console calls with constant arguments. No pointer is passed.
     unsafe {
         use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
         // Output redirected to a file or pipe already works; only attach for a terminal.

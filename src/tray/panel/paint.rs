@@ -137,6 +137,7 @@ impl Drop for Fonts {
     fn drop(&mut self) {
         for h in self.0 {
             if !h.is_null() {
+                // SAFETY: each handle came from AddFontMemResourceEx and is removed once.
                 unsafe {
                     RemoveFontMemResourceEx(h);
                 }
@@ -146,6 +147,7 @@ impl Drop for Fonts {
 }
 
 thread_local! {
+    // SAFETY: the font bytes are part of the program, and Windows copies them.
     static FONTS:Fonts=unsafe{Fonts::load()};
     static SCENE:RefCell<Option<Scene>>=const {RefCell::new(None)};
 }
@@ -202,6 +204,7 @@ struct Scene {
 }
 impl Drop for Scene {
     fn drop(&mut self) {
+        // SAFETY: the Scene owns the bitmap, and nothing has it selected by now.
         unsafe {
             DeleteObject(self.bitmap);
         }
@@ -451,6 +454,7 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT, st: &super::Status) {
 #[test]
 fn both_landscapes_load_with_the_built_in_decoder() {
     let previous = LIGHT.get();
+    // SAFETY: each handle is created here, checked by the calls that use it and freed once.
     unsafe {
         let screen = GetDC(null_mut());
         let mut skies = Vec::new();
@@ -492,6 +496,8 @@ fn long_adapter_names_fit_visually_and_remain_available_to_screen_readers() {
     st.outcome = Some(Outcome::Problem(sync::IFACE_FAILED.into()));
     let help = view::Summary::new(&st);
     let previous = DPI.get();
+    // SAFETY: the device context and fonts are created here and freed once, after the old font is
+    // selected back.
     unsafe {
         let dc = CreateCompatibleDC(null_mut());
         assert!(!dc.is_null());

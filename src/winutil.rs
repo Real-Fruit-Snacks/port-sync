@@ -25,6 +25,8 @@ pub fn shell_open(target: &str, args: Option<&str>) -> bool {
     let op = w("open");
     let t = w(target);
     let a = args.map(w);
+    // SAFETY: every string is NUL-terminated and lives until the call returns, and null is allowed
+    // for the rest.
     let r = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -54,6 +56,7 @@ pub fn startup_enabled() -> bool {
     let val = w(RUN_VALUE);
     let mut buf = vec![0u16; 2048];
     let mut len = (buf.len() * 2) as u32;
+    // SAFETY: the names are NUL-terminated and `len` is the size of `buf` in bytes.
     let r = unsafe {
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), val.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
     };
@@ -68,6 +71,7 @@ pub fn startup_enabled() -> bool {
 pub fn set_startup(enable: bool) -> Result<(), u32> {
     let key = w(RUN_KEY);
     let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: the key name is NUL-terminated, `h` is live and null is allowed for the rest.
     let r = unsafe {
         RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -85,6 +89,8 @@ pub fn set_startup(enable: bool) -> Result<(), u32> {
         return Err(r);
     }
     let val = w(RUN_VALUE);
+    // SAFETY: `h` was just opened for writing values, the strings are NUL-terminated, and the
+    // length is that of `data` in bytes.
     let res = unsafe {
         if enable {
             let data = w(&format!("\"{}\" --autostart", exe_path()));
@@ -96,6 +102,7 @@ pub fn set_startup(enable: bool) -> Result<(), u32> {
             }
         }
     };
+    // SAFETY: `h` was opened above and is closed once.
     unsafe {
         RegCloseKey(h);
     }
@@ -116,6 +123,9 @@ pub fn copy_text(hwnd: HWND, text: &str) -> bool {
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
     let data = w(text);
+    // SAFETY: the clipboard is closed on every path after it opens. `mem` holds `data.len()` units
+    // and is locked while they are copied. Windows owns it once SetClipboardData succeeds, so it is
+    // freed only when that failed.
     unsafe {
         if OpenClipboard(hwnd) == 0 {
             return false;
@@ -152,6 +162,8 @@ pub enum Look {
 }
 
 pub fn make_icon(look: Look, size: u32) -> HICON {
+    // SAFETY: the icon is named by its resource number in this exe, and a shared icon is never
+    // freed here.
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         let image = LoadImageW(module, look as usize as *const u16, IMAGE_ICON, size as i32, size as i32, LR_SHARED);
