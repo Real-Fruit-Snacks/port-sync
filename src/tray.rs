@@ -77,6 +77,7 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 fn post(msg: u32) {
     let h = HWND_MAIN.load(Ordering::SeqCst) as HWND;
     if !h.is_null() {
+        // SAFETY: posting needs no live window: a handle that is gone makes the call fail.
         unsafe {
             PostMessageW(h, msg, 0, 0);
         }
@@ -222,7 +223,7 @@ struct Tray {
     greet: bool,
 }
 
-// The window and icon handles are only used on the UI thread.
+// SAFETY: the window and icon handles are only used on the UI thread.
 unsafe impl Send for Tray {}
 
 static TRAY: Mutex<Option<Tray>> = Mutex::new(None);
@@ -240,6 +241,7 @@ fn icon_for(t: &Tray, l: Look) -> HICON {
 }
 
 fn nid(t: &Tray) -> NOTIFYICONDATAW {
+    // SAFETY: NOTIFYICONDATAW is numbers, handles and UTF-16 arrays, for which zero is valid.
     let mut n: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     n.hWnd = t.hwnd;
@@ -257,6 +259,7 @@ fn add_icon(t: &Tray, tip: &str) {
     n.uCallbackMessage = WM_TRAY;
     n.hIcon = icon_for(t, t.look);
     copy_w(&mut n.szTip, tip);
+    // SAFETY: `n` is live, with its size set by `nid` and its text cut to fit by `copy_w`.
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &n);
         n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -270,6 +273,7 @@ fn update_icon(t: &mut Tray, l: Look, tip: &str) {
     n.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     n.hIcon = icon_for(t, l);
     copy_w(&mut n.szTip, tip);
+    // SAFETY: as in `add_icon`.
     unsafe {
         Shell_NotifyIconW(NIM_MODIFY, &n);
     }
@@ -281,6 +285,7 @@ fn notify(t: &Tray, title: &str, body: &str, warning: bool) {
     copy_w(&mut n.szInfoTitle, title);
     copy_w(&mut n.szInfo, if body.trim().is_empty() { " " } else { body });
     n.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };
+    // SAFETY: as in `add_icon`.
     unsafe {
         Shell_NotifyIconW(NIM_MODIFY, &n);
     }
@@ -378,6 +383,8 @@ fn open_status(hwnd: HWND) {
 fn show_menu(hwnd: HWND) {
     let Some(st) = with_tray(|t| status(t)) else { return };
     let port = st.proton;
+    // SAFETY: runs on the UI thread that owns `hwnd`. Each text outlives the call that copies it,
+    // and the menu is destroyed once, after its last use.
     unsafe {
         let m = CreatePopupMenu();
         let add = |id: usize, text: &str, flags: u32| {
@@ -428,6 +435,7 @@ fn saved(hwnd: HWND, st: &Status, what: &str, result: Result<(), String>) -> boo
         format!("Could not save {}: {}.", what, e)
     };
     let (t, c) = (w(&text), w("Port Sync"));
+    // SAFETY: both strings are NUL-terminated and live until the box closes.
     unsafe {
         MessageBoxW(hwnd, t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING);
     }
@@ -460,6 +468,7 @@ fn toggle_ai(hwnd: HWND) {
 fn failed(hwnd: HWND, what: &str) {
     let t = w(&format!("Could not {}.", what));
     let c = w("Port Sync");
+    // SAFETY: both strings are NUL-terminated and live until the box closes.
     unsafe {
         MessageBoxW(hwnd, t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING);
     }
@@ -508,6 +517,7 @@ fn command(hwnd: HWND, id: usize, st: &Status) {
                 failed(hwnd, &format!("change the sign-in entry (registry error {})", e));
             }
         }
+        // SAFETY: posting takes no pointers here.
         ID_QUIT => unsafe {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         },
@@ -569,6 +579,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 fn find_running() -> HWND {
     let class = w(CLASS);
+    // SAFETY: the class name is NUL-terminated, and null matches any title.
     unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
 }
 
@@ -580,6 +591,8 @@ pub fn quit_running() -> i32 {
         println!("[i] Port Sync is not running");
         return 0;
     }
+    // SAFETY: `pid` is live, the process handle is checked and closed once, and a window that is
+    // already gone only makes the calls fail.
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
@@ -610,10 +623,13 @@ pub fn quit_running() -> i32 {
 pub fn run(args: &Args) -> i32 {
     // One tray per user session: a second launch asks the first to show how it's doing.
     let mname = w(r"Local\RFS.PortSync.Tray");
+    // SAFETY: the name is NUL-terminated, and null means default security.
     let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, mname.as_ptr()) };
+    // SAFETY: takes nothing. It reads this thread's last error, straight after the call above.
     if !mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         let h = find_running();
         if !h.is_null() {
+            // SAFETY: posting needs no live window: a handle that is gone makes the call fail.
             unsafe {
                 PostMessageW(h, WM_SHOW, 0, 0);
             }
@@ -628,6 +644,9 @@ pub fn run(args: &Args) -> i32 {
         status: Mutex::new(Status { checked: String::new(), outcome: None, proton: None, qbit: None, rebound: None, settings }),
     });
 
+    // SAFETY: the class, title and message structs are live for each call that reads them.
+    // `wndproc` has the signature Windows calls, and the window, its messages and the tray's
+    // handles stay on this thread.
     unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
         let class = w(CLASS);

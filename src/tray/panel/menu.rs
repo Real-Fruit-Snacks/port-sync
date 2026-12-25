@@ -32,6 +32,7 @@ pub(super) fn windows_build() -> u32 {
     let name = w("CurrentBuildNumber");
     let mut buf = [0u16; 16];
     let mut len = (buf.len() * 2) as u32;
+    // SAFETY: the names are NUL-terminated and `len` is the size of `buf` in bytes.
     let r = unsafe {
         RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut len)
     };
@@ -48,6 +49,8 @@ type Flush = unsafe extern "system" fn();
 /// uxtheme's SetPreferredAppMode (ordinal 135) and FlushMenuThemes (136), when this Windows has them.
 fn calls() -> Option<(SetMode, Flush)> {
     static CALLS: OnceLock<Option<(SetMode, Flush)>> = OnceLock::new();
+    // SAFETY: uxtheme comes from System32 and stays loaded. From build 18362 on, the only builds
+    // that get here, these two ordinals have the signatures of `SetMode` and `Flush`.
     *CALLS.get_or_init(|| unsafe {
         if !dark_frames(windows_build()) {
             return None;
@@ -74,6 +77,7 @@ fn apply(mode: i32) {
     #[cfg(test)]
     APPLIED.set(Some(mode));
     if let Some((set, flush)) = calls() {
+        // SAFETY: `calls` returns them only on a Windows where they have these signatures.
         unsafe {
             set(mode);
             flush();
@@ -286,6 +290,8 @@ mod tests {
 
     #[test]
     fn drawn_lines_keep_their_text_for_screen_readers() {
+        // SAFETY: `lines` outlives the menu, so every item's data points at a live Line, and the
+        // menu is destroyed once.
         unsafe {
             let list = items();
             let (menu, lines) = build(&list, true);
@@ -310,6 +316,7 @@ mod tests {
 
     #[test]
     fn high_contrast_menus_are_plain() {
+        // SAFETY: the menu is used before it is destroyed.
         unsafe {
             let list = items();
             let (menu, lines) = build(&list, false);
@@ -328,6 +335,7 @@ mod tests {
 
     #[test]
     fn measured_lines_grow_with_their_names() {
+        // SAFETY: the window is live until `close`, and each Line outlives its `measure` call.
         unsafe {
             let h = create();
             assert!(!h.is_null());
@@ -350,6 +358,8 @@ mod tests {
 
     #[test]
     fn measured_widths_leave_out_the_check_mark_windows_adds() {
+        // SAFETY: the window is live until `close`, `line` outlives `measure`, and the device
+        // context is released once.
         unsafe {
             let h = create();
             assert!(!h.is_null());

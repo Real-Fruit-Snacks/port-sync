@@ -58,10 +58,12 @@ fn px(value: i32) -> i32 {
 
 pub fn visible() -> bool {
     let h = WINDOW.get();
+    // SAFETY: `h` is this thread's window: WM_NCDESTROY clears it.
     !h.is_null() && unsafe { IsWindowVisible(h) != 0 && IsIconic(h) == 0 }
 }
 
 pub fn open(st: Status) -> bool {
+    // SAFETY: on the UI thread, and `hwnd` was just created or is still in WINDOW, so it is live.
     unsafe {
         let mut hwnd = WINDOW.get();
         if hwnd.is_null() {
@@ -81,6 +83,7 @@ pub fn open(st: Status) -> bool {
 pub fn close() {
     let hwnd = WINDOW.get();
     if !hwnd.is_null() {
+        // SAFETY: on the UI thread that owns the window, and WM_NCDESTROY clears WINDOW.
         unsafe {
             DestroyWindow(hwnd);
         }
@@ -97,6 +100,7 @@ pub fn update(st: Status) {
         COPIED.set(None);
     }
     VALUE.replace(Some(st));
+    // SAFETY: on the UI thread, and `hwnd` is live while it is in WINDOW.
     unsafe {
         refresh(hwnd);
     }
@@ -119,6 +123,8 @@ pub fn translate(msg: &MSG) -> bool {
     if h.is_null() || !(WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message) {
         return false;
     }
+    // SAFETY: on the UI thread, `h` is live while it is in WINDOW, and `msg` is the message Windows
+    // just handed over.
     unsafe {
         if h != msg.hwnd && IsChild(h, msg.hwnd) == 0 {
             return false;
@@ -544,6 +550,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 #[test]
 fn closing_status_keeps_the_tray_session_alive() {
     // Use a hidden window and a synthetic snapshot. No tray, clipboard or VPN access.
+    // SAFETY: every window is created, used and destroyed on this thread.
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -572,6 +579,8 @@ fn closing_status_keeps_the_tray_session_alive() {
 #[cfg(test)]
 #[test]
 fn the_picker_names_the_configured_adapter() {
+    // SAFETY: every window is created, used and destroyed on this thread, and `n` units of `buf`
+    // were written.
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -597,6 +606,8 @@ fn the_picker_names_the_configured_adapter() {
 #[cfg(test)]
 #[test]
 fn the_ai_switch_shows_its_state() {
+    // SAFETY: every window is created, used and destroyed on this thread, and `n` units of `buf`
+    // were written.
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -644,6 +655,7 @@ unsafe fn shown(child: HWND) -> bool {
 #[cfg(test)]
 #[test]
 fn the_copy_button_has_a_fixed_slot_and_requires_ai_access() {
+    // SAFETY: every window is created, used and destroyed on this thread.
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -679,6 +691,7 @@ fn the_copy_button_has_a_fixed_slot_and_requires_ai_access() {
 #[cfg(test)]
 #[test]
 fn the_copy_button_keeps_the_grid_at_any_scale() {
+    // SAFETY: every window is created, used and destroyed on this thread.
     unsafe {
         let h = create();
         assert!(!h.is_null());
@@ -700,6 +713,7 @@ fn the_copy_button_keeps_the_grid_at_any_scale() {
 #[cfg(test)]
 #[test]
 fn disabling_the_copy_button_restores_focus_and_clears_feedback() {
+    // SAFETY: every window is created, used and destroyed on this thread.
     unsafe {
         let h = create();
         assert!(!h.is_null());

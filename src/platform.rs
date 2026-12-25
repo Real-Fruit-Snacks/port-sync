@@ -42,6 +42,7 @@ fn decode_password(text: &str) -> Option<String> {
     let blob = hex_decode(text)?;
     let input = CRYPT_INTEGER_BLOB { cbData: blob.len() as u32, pbData: blob.as_ptr() as *mut u8 };
     let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // SAFETY: `input` covers `blob`, which outlives the call and is only read, and `out` is live.
     let ok = unsafe {
         CryptUnprotectData(
             &input,
@@ -56,7 +57,10 @@ fn decode_password(text: &str) -> Option<String> {
     if ok == 0 || out.pbData.is_null() {
         return None;
     }
+    // SAFETY: on success `out` describes a buffer Windows allocated, and it is freed only below.
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    // SAFETY: the same buffer, still allocated. The borrow above ended with `to_vec`, and nothing
+    // uses it after.
     unsafe {
         // Wipe the plain text before giving the buffer back.
         std::ptr::write_bytes(out.pbData, 0, out.cbData as usize);
@@ -83,6 +87,7 @@ pub fn encode_password(plain: &str) -> String {
     let bytes: Vec<u8> = plain.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let input = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 };
     let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // SAFETY: `input` covers `bytes`, which outlives the call and is only read, and `out` is live.
     let ok = unsafe {
         CryptProtectData(
             &input,
@@ -95,8 +100,10 @@ pub fn encode_password(plain: &str) -> String {
         )
     };
     assert!(ok != 0, "CryptProtectData failed");
+    // SAFETY: on success `out` describes a buffer Windows allocated, and it is freed only below.
     let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) };
     let hex: String = blob.iter().map(|b| format!("{:02x}", b)).collect();
+    // SAFETY: LocalAlloc'd by Windows for this call, and not used after this.
     unsafe {
         LocalFree(out.pbData.cast());
     }
@@ -142,6 +149,7 @@ pub fn adapters() -> Vec<Adapter> {
         // u64 elements keep the buffer aligned for the structs inside it.
         let mut buf = vec![0u64; (size as usize).div_ceil(8)];
         let first = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        // SAFETY: `buf` is live, aligned for the structs and holds at least `size` bytes.
         let r = unsafe { GetAdaptersAddresses(AF_UNSPEC as u32, flags, std::ptr::null(), first, &mut size) };
         if r == ERROR_BUFFER_OVERFLOW {
             continue;
@@ -152,12 +160,16 @@ pub fn adapters() -> Vec<Adapter> {
         let mut list = Vec::new();
         let mut p = first;
         while !p.is_null() {
+            // SAFETY: Windows links entries inside `buf`, which outlives the loop, and ends the
+            // list with null.
             let a = unsafe { &*p };
             if !a.FriendlyName.is_null() && a.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
                 let mut n = 0;
+                // SAFETY: FriendlyName is NUL-terminated, inside `buf`, and `n` stops at the NUL.
                 while unsafe { *a.FriendlyName.add(n) } != 0 {
                     n += 1;
                 }
+                // SAFETY: the `n` units before the NUL were just read above.
                 let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(a.FriendlyName, n) });
                 list.push(Adapter { name, up: a.OperStatus == IfOperStatusUp });
             }
