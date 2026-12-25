@@ -21,17 +21,17 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Versions
         id: pins
         run: |
           $p = Import-PowerShellDataFile tools/versions.psd1
           "python=$($p.Python)" >> $env:GITHUB_OUTPUT
           "rust=$($p.Rust)" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
       - name: port-sync.exe
@@ -53,7 +53,7 @@ jobs:
           ./tools/build-offline.ps1
           ./tools/build-dev-kit.ps1
           Get-ChildItem dist -File | Format-Table Name, Length -AutoSize
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: downloads
           path: |
@@ -72,10 +72,10 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           sparse-checkout: .github
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: downloads
           path: ${{ runner.temp }}/downloads
@@ -99,10 +99,10 @@ jobs:
           "dir=$($top[0].FullName)" >> $env:GITHUB_OUTPUT
           "python=$($pins.Python)" >> $env:GITHUB_OUTPUT
           "rust=$($pins.Rust)" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.kit.outputs.python }}
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: ${{ steps.kit.outputs.rust }}
       - name: Cut off the internet and the registries
@@ -183,10 +183,10 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           sparse-checkout: .github
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: downloads
           path: ${{ runner.temp }}/downloads

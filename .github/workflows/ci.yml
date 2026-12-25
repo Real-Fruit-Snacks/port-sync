@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     # The program (format, clippy, its tests, the release build), then the installer: the lint,
@@ -19,12 +22,12 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Rust version
         id: pins
         shell: pwsh
         run: '"rust=$((Import-PowerShellDataFile tools/versions.psd1).Rust)" >> $env:GITHUB_OUTPUT'
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
           components: clippy, rustfmt
@@ -85,12 +88,12 @@ jobs:
     # clippy and the tests on a second OS, which catches code only Windows uses.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Rust version
         id: pins
         shell: pwsh
         run: '"rust=$((Import-PowerShellDataFile tools/versions.psd1).Rust)" >> $env:GITHUB_OUTPUT'
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
           components: clippy
@@ -115,12 +118,12 @@ jobs:
     # Check the exact files loaded by the Windows status window.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Python version
         id: pins
         shell: pwsh
         run: '"python=$((Import-PowerShellDataFile tools/versions.psd1).Python)" >> $env:GITHUB_OUTPUT'
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
       - name: Rebuild the desktop fonts
