@@ -19,7 +19,7 @@ impl Logger {
     }
 
     pub fn line(&mut self, message: &str) {
-        let line = format!("{} [port-sync] {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), message);
+        let line = format!("{} [port-sync] {}", crate::clock::stamp(), message);
         if self.echo {
             let mut out = std::io::stdout().lock();
             let _ = writeln!(out, "{}", line);

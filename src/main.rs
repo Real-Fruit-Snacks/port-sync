@@ -5,6 +5,7 @@
 // `--once` and `--version` attach to the console they were started from.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod clock;
 mod config;
 mod folders;
 mod log;
