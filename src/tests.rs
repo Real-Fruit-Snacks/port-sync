@@ -270,6 +270,40 @@ fn a_banned_address_counts_as_a_rejected_login() {
     assert_eq!(s.cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_failed_secure_connection_is_not_reported_as_qbittorrent_being_off() {
+    use std::io::Read;
+    // https in config.json, but a Web UI that only speaks plain http.
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let mut c = c;
+            let _ = c.read(&mut [0u8; 4096]);
+            let _ = c.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let t = TempDir::new("tls");
+    let mut s = Syncer::new(settings(&t, &format!("https://127.0.0.1:{}", port)), false);
+    s.adapter_up = |_| true;
+    write_password(&s.settings, "p");
+    proton_log(&t, &["Port pair 40250->40250"]);
+    for _ in 0..2 {
+        match s.cycle() {
+            Outcome::Problem(m) => {
+                assert!(m.starts_with("Web UI secure connection failed: it doesn't answer with HTTPS"), "{}", m);
+            }
+            other => panic!("{:?}", other),
+        }
+    }
+    assert_eq!(log_lines(&s.settings).len(), 1, "logged once");
+    // Nothing listens on the port: still "not running".
+    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    s.settings.qbit_url = format!("https://127.0.0.1:{}", free);
+    assert_eq!(s.cycle(), Outcome::Waiting(NOT_REACHABLE.into()));
+}
+
 #[test]
 fn says_so_when_qbittorrent_ignores_the_new_port() {
     let q = FakeQbit::start("p", 6881, Style::V4);
