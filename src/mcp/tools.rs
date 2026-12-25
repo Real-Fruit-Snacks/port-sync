@@ -376,11 +376,7 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
     ctx.results.clear();
     for (i, r) in list.iter().take(MAX_RESULTS).enumerate() {
         let name = found_text(&r["fileName"]);
-        let date = r["pubDate"]
-            .as_i64()
-            .filter(|d| *d > 0)
-            .and_then(|d| chrono::DateTime::from_timestamp(d, 0))
-            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+        let date = r["pubDate"].as_i64().filter(|d| *d > 0).and_then(crate::clock::date);
         shown.push(json!({
             "result": i + 1,
             "name": name,

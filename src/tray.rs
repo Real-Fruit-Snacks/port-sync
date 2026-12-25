@@ -124,7 +124,7 @@ fn worker(shared: Arc<Shared>, args: Args) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.cycle()))
             .unwrap_or_else(|_| Outcome::Problem("error: port-sync hit a bug; it will try again".into()));
         *shared.status.lock().unwrap() = Status {
-            checked: chrono::Local::now().format("%H:%M:%S").to_string(),
+            checked: crate::clock::time(),
             outcome: Some(outcome),
             proton: s.proton_port,
             qbit: s.qbit_port,

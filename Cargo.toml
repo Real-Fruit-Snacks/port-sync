@@ -17,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # Windows uses the system TLS stack (SChannel) for an https Web UI. Elsewhere the program
 # only builds for the tests against qbittorrent-nox, which speak plain http.
@@ -31,7 +30,7 @@ features = ["native-tls"]
 
 [target.'cfg(windows)'.dependencies]
 native-tls = "0.2"
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
@@ -44,6 +43,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Security_Cryptography",
+    "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
@@ -51,6 +51,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
