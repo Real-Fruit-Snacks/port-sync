@@ -8,6 +8,43 @@ pub enum LoginError {
     Rejected,
     /// Nothing answered: qBittorrent isn't running, or the Web UI is off.
     Unreachable,
+    /// Something answered, but not with a secure connection Windows accepts, so the password
+    /// wasn't sent. The text is the reason.
+    #[cfg_attr(not(windows), allow(dead_code))] // https is for Windows only
+    Tls(String),
+}
+
+/// The reason in a TLS error's text, or None when the network failed instead. native-tls
+/// gives no error code, only Windows' message, which ends in "(os error N)": negative for
+/// TLS and certificate errors, positive for network ones.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tls_reason(text: &str) -> Option<String> {
+    let code = text.rsplit_once("(os error ").and_then(|(_, n)| n.trim_end_matches(')').parse::<i32>().ok());
+    if code.is_some_and(|c| c > 0) {
+        return None;
+    }
+    Some(match code.unwrap_or(0) as u32 {
+        // CERT_E_UNTRUSTEDROOT, CERT_E_CHAINING, SEC_E_UNTRUSTED_ROOT
+        0x800B_0109 | 0x800B_010A | 0x8009_0325 => "Windows doesn't trust its certificate".into(),
+        // CERT_E_CN_NO_MATCH, SEC_E_WRONG_PRINCIPAL
+        0x800B_010F | 0x8009_0322 => "its certificate is for another address".into(),
+        // CERT_E_EXPIRED, SEC_E_CERT_EXPIRED
+        0x800B_0101 | 0x8009_0328 => "its certificate has expired or isn't valid yet".into(),
+        // SEC_E_INVALID_TOKEN
+        0x8009_0308 => "it doesn't answer with HTTPS".into(),
+        _ => text.trim().to_string(),
+    })
+}
+
+/// Why the secure connection failed, when that is what failed.
+#[cfg(windows)]
+fn tls_failure(t: &ureq::Transport) -> Option<String> {
+    tls_reason(&std::error::Error::source(t)?.downcast_ref::<native_tls::Error>()?.to_string())
+}
+
+#[cfg(not(windows))]
+fn tls_failure(_: &ureq::Transport) -> Option<String> {
+    None
 }
 
 /// An adapter from qBittorrent's networkInterfaceList: the Windows name and qBittorrent's ID.
@@ -33,7 +70,14 @@ pub struct Session {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(concat!("port-sync/", env!("CARGO_PKG_VERSION"))).build()
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(concat!("port-sync/", env!("CARGO_PKG_VERSION")));
+    // ureq refuses every https address until it is given a TLS connector.
+    #[cfg(windows)]
+    let agent = match native_tls::TlsConnector::new() {
+        Ok(tls) => agent.tls_connector(std::sync::Arc::new(tls)),
+        Err(_) => agent,
+    };
+    agent.build()
 }
 
 fn cookie_pairs(resp: &ureq::Response) -> String {
@@ -67,7 +111,7 @@ pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginErr
         }
         // Any HTTP error (401, 403) means it answered: a bad login or a ban.
         Err(ureq::Error::Status(..)) => Err(LoginError::Rejected),
-        Err(ureq::Error::Transport(_)) => Err(LoginError::Unreachable),
+        Err(ureq::Error::Transport(t)) => Err(tls_failure(&t).map_or(LoginError::Unreachable, LoginError::Tls)),
     }
 }
 
@@ -200,5 +244,23 @@ impl Session {
     /// per check.
     pub fn logout(&self) {
         let _ = self.post("/api/v2/auth/logout").send_string("");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tls_errors_are_told_from_network_errors() {
+        // CERT_E_UNTRUSTEDROOT, CERT_E_CN_NO_MATCH, CERT_E_EXPIRED, then connection reset.
+        for (code, expected) in
+            [(0x800B_0109u32, Some("trust")), (0x800B_010F, Some("another address")), (0x800B_0101, Some("expired")), (10054, None)]
+        {
+            let reason = tls_reason(&std::io::Error::from_raw_os_error(code as i32).to_string());
+            assert_eq!(reason.is_some(), expected.is_some(), "{:?}", reason);
+            assert!(reason.unwrap_or_default().contains(expected.unwrap_or("")));
+        }
+        assert_eq!(tls_reason("handshake cut short"), Some("handshake cut short".into()));
     }
 }

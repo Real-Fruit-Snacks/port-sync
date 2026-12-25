@@ -8,6 +8,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 - `sync.log` warns when `qbitUrl` is a plain `http://` address on another device, because the Web UI password then crosses the network unencrypted.
 
+### Fixed
+
+- Connect to a Web UI at an `https://` address. Every one was reported as not running.
+- Report a certificate Windows doesn't trust, or an `https://` address that doesn't answer with HTTPS, as an HTTPS problem, with the reason in `sync.log`.
+
 ### Changed
 
 - The program is about a quarter smaller. The status window's landscapes are now stored as high-quality JPEGs.

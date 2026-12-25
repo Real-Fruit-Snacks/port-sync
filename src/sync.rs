@@ -13,6 +13,8 @@ pub const AUTH_RETRY: Duration = Duration::from_secs(1800);
 
 pub const LOGIN_REJECTED: &str = "Web UI login rejected (wrong password, or address banned). Fix the password, fully quit and reopen qBittorrent; next try when the password file changes or in 30 min.";
 pub const NOT_REACHABLE: &str = "qBittorrent Web UI not reachable (not running?) - will retry";
+/// How the message starts when an https Web UI can't be trusted or doesn't speak TLS.
+pub const TLS_FAILED: &str = "Web UI secure connection failed";
 pub const NO_PORT: &str = "no forwarded port in the Proton VPN log yet - waiting";
 /// How the message starts when qBittorrent doesn't take the VPN adapter.
 pub const IFACE_FAILED: &str = "failed to set network interface";
@@ -211,6 +213,12 @@ impl Syncer {
                 self.log.note(NOT_REACHABLE);
                 self.qbit_port = None;
                 return Ok(Outcome::Waiting(NOT_REACHABLE.into()));
+            }
+            Err(qbit::LoginError::Tls(reason)) => {
+                let m = format!("{}: {}. Check qbitUrl and the Web UI's certificate - will retry", TLS_FAILED, reason);
+                self.log.note(&m);
+                self.qbit_port = None;
+                return Ok(Outcome::Problem(m));
             }
         };
         self.auth_failed_for = None;

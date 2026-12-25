@@ -115,6 +115,11 @@ pub fn session(s: &Settings, _ctx: &mut Ctx) -> Result<qbit::Session, String> {
         Err(qbit::LoginError::Unreachable) => {
             Err(format!("qBittorrent's Web UI did not answer at {}. Is qBittorrent running with the Web UI on?", s.qbit_url))
         }
+        Err(qbit::LoginError::Tls(reason)) => Err(format!(
+            "{}: {}. Port Sync did not send the password. Check qbitUrl and the Web UI's certificate.",
+            sync::TLS_FAILED,
+            reason
+        )),
     }
 }
 

@@ -42,6 +42,9 @@ impl Summary {
             Some(Outcome::Problem(m)) if m == sync::LOGIN_REJECTED => {
                 ("Login rejected", "Check the Web UI login. Port Sync waits up to 30 minutes before retrying.".into())
             }
+            Some(Outcome::Problem(m)) if m.starts_with(sync::TLS_FAILED) => {
+                ("HTTPS problem", "Check the Web UI address and its certificate. The log gives the reason.".into())
+            }
             Some(Outcome::Problem(m)) if m.starts_with(sync::IFACE_FAILED) => {
                 compact_hint = Some("In qBittorrent, set Network interface to your VPN adapter.");
                 ("Needs attention", "Choose the VPN adapter in qBittorrent under Options, Advanced, Network interface.".into())
@@ -128,6 +131,12 @@ mod tests {
         let fresh = sample(Outcome::Updated { from: 46000, to: 46001 });
         assert_eq!(fresh.caption, "Listening port");
         assert!(fresh.spoken().contains("46000"));
+    }
+    #[test]
+    fn an_https_problem_is_named() {
+        let view = sample(Outcome::Problem(format!("{}: untrusted", sync::TLS_FAILED)));
+        assert_eq!((view.state, view.title), (Look::Problem, "HTTPS problem"));
+        assert!(view.hint.contains("certificate"), "{}", view.hint);
     }
     #[test]
     fn an_adapter_fix_is_named() {
