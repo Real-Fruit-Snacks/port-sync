@@ -115,6 +115,21 @@ Describe 'install.ps1' -Tag 'Windows' -Skip:(-not $isWindowsAdmin) {
         Test-Path -LiteralPath (Join-Path $dir 'port-sync.new.exe') | Should -BeFalse
     }
 
+    It 'checks a -Source file against the SHA256SUMS.txt next to it' {
+        $sums = Join-Path $zipDir 'SHA256SUMS.txt'
+        $before = (Get-Item -LiteralPath $target).LastWriteTimeUtc
+        Set-Content -LiteralPath $sums -Value "$('f' * 64)  port-sync.exe"
+        $out = (& $installer -Source (Join-Path $zipDir 'port-sync.exe') -NoPrompt -NoStart 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $out | Should -Match "doesn't match the SHA256SUMS\.txt next to it"
+        (Get-Item -LiteralPath $target).LastWriteTimeUtc | Should -Be $before
+        Test-Path -LiteralPath (Join-Path $dir 'port-sync.new.exe') | Should -BeFalse
+
+        Set-Content -LiteralPath $sums -Value "$((Get-FileHash $exe).Hash.ToLower())  port-sync.exe"
+        $out = (& $installer -Source (Join-Path $zipDir 'port-sync.exe') -NoPrompt -NoStart 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $out | Should -Match "installed port-sync $([regex]::Escape($version))"
+        Remove-Item -LiteralPath $sums
+    }
+
     It 'starts the tray app, and replaces a running one on a re-run' {
         & $installer -Source $exe -NoPrompt
         $first = @()
@@ -158,9 +173,18 @@ Describe 'install.ps1' -Tag 'Windows' -Skip:(-not $isWindowsAdmin) {
         $out | Should -Match "doesn't match the release's SHA256SUMS\.txt"
         Test-Path -LiteralPath $target | Should -BeFalse
 
+        # A download that fails half way leaves nothing behind.
+        & $make $hash
+        (Get-Content -LiteralPath $wrapper -Raw) -replace 'SHA256SUMS\.txt''\) \{ Set-Content', 'SHA256SUMS.txt'') { throw ''offline''; Set-Content' | Set-Content -LiteralPath $wrapper
+        { & $wrapper 6>&1 | Out-Null } | Should -Throw '*offline*'
+        Get-ChildItem -LiteralPath $dir -Filter '*.new.exe' | Should -BeNullOrEmpty
+        Get-ChildItem -LiteralPath $dir -Filter '*.download' | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $target | Should -BeFalse
+
         & $make $hash
         $out = (& $wrapper 6>&1 | ForEach-Object { "$_" }) -join "`n"
         $out | Should -Match "installed port-sync $([regex]::Escape($version))"
+        $out | Should -Match "port-sync/v$([regex]::Escape($version))/install\.ps1"
         (Get-FileHash $target).Hash | Should -Be (Get-FileHash $exe).Hash
         Get-TrayProcess | Stop-Process -Force -ErrorAction SilentlyContinue
     }
