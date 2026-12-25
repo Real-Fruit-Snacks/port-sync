@@ -305,6 +305,40 @@ fn a_failed_secure_connection_is_not_reported_as_qbittorrent_being_off() {
 }
 
 #[test]
+fn a_restarted_tray_waits_out_a_refused_login() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-restart");
+    let set = settings(&t, &q.url);
+    proton_log(&t, &["Port pair 40260->40260"]);
+    write_password(&set, "wrong");
+    let start = || {
+        let mut s = Syncer::new(set.clone(), false);
+        s.resume_refused_login();
+        s
+    };
+    let logins = || q.state.lock().unwrap().logins;
+    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    assert_eq!(logins(), 1);
+
+    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    assert_eq!(logins(), 1, "no new try");
+    assert!(last_log(&set).contains("refused"), "{}", last_log(&set));
+
+    // Half an hour after the refusal it tries again.
+    let file = std::fs::File::options().write(true).open(t.state().join("login-refused.txt")).unwrap();
+    file.set_modified(std::time::SystemTime::now() - AUTH_RETRY - Duration::from_secs(1)).unwrap();
+    drop(file);
+    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    assert_eq!(logins(), 2);
+
+    // A new password is tried at once.
+    std::thread::sleep(Duration::from_millis(20));
+    write_password(&set, "p");
+    assert!(start().cycle().ok());
+    assert_eq!(logins(), 3);
+}
+
+#[test]
 fn says_so_when_qbittorrent_ignores_the_new_port() {
     let q = FakeQbit::start("p", 6881, Style::V4);
     q.state.lock().unwrap().stuck = true;
