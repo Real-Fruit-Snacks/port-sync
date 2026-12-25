@@ -184,6 +184,21 @@ fn apply_key(s: &mut Settings, key: &str, v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Plain http to anything but this PC, where the login can be read on the way.
+fn sends_password_unencrypted(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    if !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    !host.eq_ignore_ascii_case("localhost") && !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Settings from config.json (if there is one) and the command line. Problems with
 /// config.json come back as messages for the log; the setting keeps its default.
 pub fn resolve(args: &Args) -> (Settings, Vec<String>) {
@@ -240,6 +255,11 @@ pub fn resolve(args: &Args) -> (Settings, Vec<String>) {
         s.recheck_sec = v;
     }
     s.qbit_url = s.qbit_url.trim().trim_end_matches('/').to_string();
+    if sends_password_unencrypted(&s.qbit_url) {
+        problems.push(
+            "qbitUrl is a plain http address on another device, so the Web UI password crosses the network unencrypted. Turn on HTTPS in qBittorrent's Web UI settings and use an https address.".into(),
+        );
+    }
     s.interval_sec = s.interval_sec.max(1);
     (s, problems)
 }
