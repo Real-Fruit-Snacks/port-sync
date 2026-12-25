@@ -2,12 +2,19 @@ name: ci
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_call:
+  # Run it by hand on a branch that has no pull request yet.
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push replaces the run before it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -31,6 +38,10 @@ jobs:
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
           components: clippy, rustfmt
+      # Both shells build the same crates. The pwsh job also builds the tests, so it saves them.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ matrix.shell == 'pwsh' }}
       - name: Format, clippy and tests
         if: matrix.shell == 'pwsh'
         shell: bash
@@ -47,6 +58,13 @@ jobs:
             echo "::error::port-sync.exe imports VCRUNTIME140.dll"; exit 1
           fi
           ls -l target/release/port-sync.exe
+      # Each PowerShell has its own module folder.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Documents/PowerShell/Modules
+            ~/Documents/WindowsPowerShell/Modules
+          key: modules-${{ matrix.shell }}-${{ hashFiles('tools/versions.psd1') }}
       - name: Pester and PSScriptAnalyzer
         run: |
           # The PowerShell Gallery is flaky from hosted runners: a download fails, or PSGallery
@@ -97,6 +115,7 @@ jobs:
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
           components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: qbittorrent-nox
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq qbittorrent-nox
