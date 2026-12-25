@@ -70,7 +70,7 @@ It needs no network. It checks for Rust, Windows PowerShell 5.1, PowerShell 7 an
 
 ## Release checks
 
-Run CI and the **release** workflow on the same commit. The workflow runs the offline installation and developer kit tests, verifies the changelog version, and prepares the executable, two ZIP files and SHA-256 checksums in `port-sync-release`. Review those artifacts and publish them under the maintainer account with a matching `vX.Y.Z` tag and release notes. Pushing a tag alone does not publish anything.
+Run CI and the **release** workflow on the same commit. The workflow runs the offline installation and developer kit tests, verifies the changelog version, and prepares the executable, two ZIP files and SHA-256 checksums in `port-sync-release`. It also attests the executable and the ZIPs, so anyone can check that a download came from this workflow with `gh attestation verify port-sync.exe --repo Real-Fruit-Snacks/port-sync`. Publish the exact files from the artifact: a rebuilt file fails that check. Review those artifacts and publish them under the maintainer account with a matching `vX.Y.Z` tag and release notes. Pushing a tag alone does not publish anything.
 
 ## Style
 

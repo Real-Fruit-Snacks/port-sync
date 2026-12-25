@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 ### Added
 
 - `sync.log` warns when `qbitUrl` is a plain `http://` address on another device, because the Web UI password then crosses the network unencrypted.
+- The downloads now carry a signed build attestation. Check one with `gh attestation verify port-sync.exe --repo Real-Fruit-Snacks/port-sync`.
 
 ### Fixed
 
