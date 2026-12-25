@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- `sync.log` warns when `qbitUrl` is a plain `http://` address on another device, because the Web UI password then crosses the network unencrypted.
+
 ### Changed
 
 - The program is about a quarter smaller. The status window's landscapes are now stored as high-quality JPEGs.

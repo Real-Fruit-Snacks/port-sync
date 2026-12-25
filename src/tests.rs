@@ -884,6 +884,39 @@ fn config_json_then_flags() {
 }
 
 #[test]
+fn an_unencrypted_web_ui_on_another_pc_is_pointed_out() {
+    let t = TempDir::new("cfg-http");
+    let st = t.state().display().to_string();
+    let problems = |url: &str| config::resolve(&config::parse_args(&args(&["--state-dir", &st, "--qbit-url", url])).unwrap()).1;
+    for url in [
+        "http://127.0.0.1:8080",
+        "http://127.8.8.8",
+        "http://localhost:8080/",
+        "HTTP://LOCALHOST",
+        "http://[::1]:8080",
+        "http://user:pw@127.0.0.1:8080/qbit",
+        "https://nas.lan:8080",
+        "https://192.168.1.5",
+    ] {
+        assert!(problems(url).is_empty(), "{} {:?}", url, problems(url));
+    }
+    for url in [
+        "http://192.168.1.5:8080",
+        "http://nas.lan",
+        "http://127.0.0.1.example.com:8080",
+        "http://localhost@nas.lan/",
+        "http://[fd00::1]:8080",
+        "http://0.0.0.0:8080",
+        "Http://user:secret@nas.lan:8080",
+    ] {
+        let p = problems(url);
+        assert_eq!(p.len(), 1, "{} {:?}", url, p);
+        assert!(p[0].contains("unencrypted") && p[0].contains("https"), "{}", p[0]);
+        assert!(!p[0].contains("secret"), "{}", p[0]);
+    }
+}
+
+#[test]
 fn default_config_reads_back_the_same() {
     let t = TempDir::new("cfg2");
     let mut s = settings(&t, "http://127.0.0.1:8080");

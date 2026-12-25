@@ -120,7 +120,7 @@ Use **Edit settings** and save `config.json`, or pick the adapter in the status 
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `qbitUrl` | `http://127.0.0.1:8080` | Local Web UI address |
+| `qbitUrl` | `http://127.0.0.1:8080` | Web UI address. For qBittorrent on another device, turn on HTTPS there and use an `https://` address: over `http://` the password crosses the network unencrypted, and `sync.log` warns about it |
 | `qbitUser` | `admin` | Web UI username |
 | `protonLogs` | `%LOCALAPPDATA%\Proton\Proton VPN\Logs` | Folder containing `client-logs.txt` |
 | `adapter` | `ProtonVPN` | The VPN adapter. Port Sync waits for it before reading the log and keeps qBittorrent bound to it. `""` turns off both |
