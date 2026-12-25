@@ -11,7 +11,8 @@ const MAX_FILES: usize = 200;
 const MAX_SUBFOLDERS: usize = 50;
 const MAX_RESULTS: usize = 30;
 const MAX_PATTERN: usize = 200;
-/// Names and sites in search results come from strangers: one line, this long at most.
+/// Text such as a search result's name or a tracker's message comes from strangers: one line,
+/// this long at most.
 const MAX_FOUND_TEXT: usize = 200;
 const SEARCH_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 /// Tries at deleting a finished search, and the pause between them.
@@ -369,7 +370,7 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
     let mut shown = Vec::new();
     ctx.results.clear();
     for (i, r) in list.iter().take(MAX_RESULTS).enumerate() {
-        let name = clip(&hide_links(r["fileName"].as_str().unwrap_or("")), MAX_FOUND_TEXT);
+        let name = found_text(&r["fileName"]);
         let date = r["pubDate"]
             .as_i64()
             .filter(|d| *d > 0)
@@ -382,7 +383,7 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
             "seeds": seeds(r),
             "leechers": r["nbLeechers"].as_i64(),
             "site": clip(&link_host(r["siteUrl"].as_str().unwrap_or("")), MAX_FOUND_TEXT),
-            "engine": clip(&hide_links(r["engineName"].as_str().unwrap_or("")), MAX_FOUND_TEXT),
+            "engine": found_text(&r["engineName"]),
             "date": date,
         }));
         ctx.results.push(crate::mcp::Found {
@@ -398,8 +399,13 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
     Ok(compact(&v))
 }
 
-/// Text from a search result with any link in it replaced by `[link]`: a plugin could put a
-/// download link, with its key or passkey, into a name.
+/// Text a stranger wrote, as one short line without links.
+fn found_text(v: &Value) -> String {
+    clip(&hide_links(v.as_str().unwrap_or("")), MAX_FOUND_TEXT)
+}
+
+/// Text with any link in it replaced by `[link]`: a plugin could put a download link, with its
+/// key or passkey, into a name, and a tracker its announce link into a message.
 fn hide_links(text: &str) -> String {
     let words: Vec<&str> = text
         .split_whitespace()
@@ -635,16 +641,21 @@ fn torrent_details(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, 
             .flatten()
             .map(|tr| {
                 let address = tracker_address(tr["url"].as_str().unwrap_or(""));
-                json!({ "tracker": address, "status": tracker_status(tr["status"].as_i64()), "msg": tr["msg"], "num_peers": tr["num_peers"] })
+                let msg = found_text(&tr["msg"]);
+                json!({ "tracker": address, "status": tracker_status(tr["status"].as_i64()), "msg": msg, "num_peers": tr["num_peers"] })
             })
             .collect();
         let files = files.as_array().cloned().unwrap_or_default();
+        let mut properties = pick(&props, &PROPERTY_FIELDS);
+        if let Some(comment) = properties.get_mut("comment") {
+            *comment = json!(found_text(comment));
+        }
         let mut v = json!({
             "hash": hash,
             "name": t["name"],
             "state": t["state"],
             "progress": t["progress"],
-            "properties": pick(&props, &PROPERTY_FIELDS),
+            "properties": properties,
             "trackers": trackers,
             "files": files.iter().take(MAX_FILES).map(|f| pick(f, &["name", "size", "progress"])).collect::<Vec<_>>(),
             "files_total": files.len(),
@@ -983,6 +994,28 @@ pub(crate) mod tests {
         save_password(&t, "p");
         assert_eq!(tool_json(&mut c, "status", json!({}))["listen_port"], 6881);
         assert!(!t.state().join("login-refused.txt").exists());
+    }
+
+    #[test]
+    fn tracker_messages_and_comments_are_one_short_line_without_links() {
+        let (q, _t, mut c) = setup(Style::V5, "mcp-messages");
+        {
+            let mut st = q.state.lock().unwrap();
+            let msg = format!("Banned.\r\nSee https://tracker.example/abc123/announce?passkey=zzz {}", "x".repeat(5000));
+            st.trackers
+                .insert(ALPHA.to_string(), vec![json!({"url": "https://tracker.example/a", "status": 4, "msg": msg, "num_peers": 0})]);
+            st.comment = format!("From magnet:?xt=urn:btih:{}\n\n{}", "d".repeat(40), "y".repeat(5000));
+        }
+        let v = tool_json(&mut c, "torrent_details", json!({"hash": ALPHA}));
+        let msg = v["trackers"][0]["msg"].as_str().unwrap();
+        let comment = v["properties"]["comment"].as_str().unwrap();
+        assert!(msg.starts_with("Banned. See [link] xxx"), "{}", msg);
+        assert!(comment.starts_with("From [link] yyy"), "{}", comment);
+        for text in [msg, comment] {
+            assert!(text.chars().count() <= super::MAX_FOUND_TEXT && !text.contains('\n'), "{}", text);
+        }
+        assert_eq!(v["trackers"][0]["num_peers"], 0);
+        assert_eq!(v["properties"]["save_path"], "D:\\Downloads");
     }
 
     #[test]

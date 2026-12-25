@@ -79,6 +79,7 @@ pub struct Fake {
     pub trackers: HashMap<String, Vec<serde_json::Value>>,
     /// Every request under /api/v2/torrents/: (path, query) for a GET, (path, body) for a POST.
     pub calls: Vec<(String, String)>,
+    pub comment: String,
     pub dht_nodes: i64,
     /// What app/webapiVersion answers, when not the style's own.
     pub webapi: Option<String>,
@@ -192,6 +193,7 @@ impl FakeQbit {
                 vec![serde_json::json!({"url": "https://tracker.example/announce", "status": 2, "msg": "", "num_peers": 30, "tier": 0})],
             )]),
             calls: Vec::new(),
+            comment: String::new(),
             dht_nodes: 23,
             webapi: None,
             default_save_path: "D:/Downloads".into(),
@@ -360,7 +362,7 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                     Some(t) => json_200(match p {
                         "/api/v2/torrents/properties" => serde_json::json!({
                             "save_path": t["save_path"], "total_size": t["size"], "addition_date": t["added_on"],
-                            "comment": "", "peers": t["num_leechs"], "peers_total": t["num_incomplete"],
+                            "comment": s.comment, "peers": t["num_leechs"], "peers_total": t["num_incomplete"],
                             "seeds": t["num_seeds"], "seeds_total": t["num_complete"], "piece_size": 4_194_304,
                         }),
                         "/api/v2/torrents/trackers" => serde_json::Value::from(s.trackers.get(&hash).cloned().unwrap_or_default()),
