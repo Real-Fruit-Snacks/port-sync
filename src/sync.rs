@@ -145,6 +145,25 @@ impl Syncer {
         self.force_check();
     }
 
+    /// At the tray's start: a login refused less than 30 minutes ago, with the password file
+    /// unchanged, still counts. Another try would bring qBittorrent's ban closer.
+    #[cfg_attr(not(windows), allow(dead_code))] // the tray only
+    pub fn resume_refused_login(&mut self) {
+        if !login_refused_recently(&self.settings) {
+            return;
+        }
+        let age = crate::config::modified(&refused_file(&self.settings)).and_then(|t| t.elapsed().ok()).unwrap_or_default();
+        // None when the PC started after the refusal: qBittorrent has restarted too, and with
+        // it its count, so try again.
+        self.auth_failed_at = Instant::now().checked_sub(age);
+        self.auth_failed_for = crate::config::modified(&self.settings.pass_file());
+        if self.auth_failed_at.is_some() {
+            let left = (AUTH_RETRY.saturating_sub(age).as_secs() / 60).max(1);
+            self.log
+                .line(&format!("Web UI login was refused before the restart; next try when the password file changes or in {} min", left));
+        }
+    }
+
     /// Make the next cycle ask qBittorrent even if Proton's port hasn't changed.
     #[cfg_attr(not(windows), allow(dead_code))] // the tray only
     pub fn force_check(&mut self) {

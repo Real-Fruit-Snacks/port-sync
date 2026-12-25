@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 ### Fixed
 
 - Connect to a Web UI at an `https://` address. Every one was reported as not running.
+- Restarting Port Sync after qBittorrent refused the login no longer uses up another try. It waits for a new password file or the rest of the 30 minutes, so restarts can't get the address banned.
 - Report a certificate Windows doesn't trust, or an `https://` address that doesn't answer with HTTPS, as an HTTPS problem, with the reason in `sync.log`.
 
 ### Changed

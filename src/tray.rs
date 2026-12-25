@@ -92,6 +92,7 @@ fn worker(shared: Arc<Shared>, args: Args) {
     }
     sync::move_legacy_state(&s.settings, &mut s.log);
     s.log.line(&format!("port-sync {} watching {}", crate::VERSION, s.settings.proton_logs.display()));
+    s.resume_refused_login();
     let mut stamp = config::modified(&s.settings.config_path());
     loop {
         // Taken before the reload: the picker saves config.json first, so a pick taken here is
