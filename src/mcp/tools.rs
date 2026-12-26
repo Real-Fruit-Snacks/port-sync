@@ -1001,6 +1001,34 @@ pub(crate) mod tests {
         assert!(!failed, "{}", text);
     }
 
+    /// Jackett and Prowlarr, which run on this PC or the home network, give such links. Port
+    /// Sync only hands them on. docs/USAGE.md says so.
+    #[test]
+    fn links_to_local_addresses_are_passed_to_qbittorrent() {
+        let (q, t, mut c) = setup(Style::V5, "mcp-local-link");
+        let indexer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        indexer.set_nonblocking(true).unwrap();
+        let port = indexer.local_addr().unwrap().port();
+        let links = [
+            format!("http://127.0.0.1:{}/dl/site/?jackett_apikey=SECRET42&path=x", port),
+            format!("http://localhost:{}/1/download?apikey=SECRET42", port),
+            format!("http://[::1]:{}/x.torrent", port),
+            "http://192.168.1.20:9117/x.torrent".to_string(),
+            "https://nas.local/x.torrent".to_string(),
+        ];
+        for (i, link) in links.iter().enumerate() {
+            let (failed, text) = tool(&mut c, "add_torrent", json!({ "url": link }));
+            assert_eq!((failed, &*text), (false, "Added the torrent link to qBittorrent."), "{}", link);
+            let (path, body) = actions(&q).remove(i);
+            assert_eq!(path, "/api/v2/torrents/add");
+            assert_eq!(crate::testkit::form(&body).get("urls"), Some(link));
+        }
+        let none = indexer.accept().map(|_| ()).map_err(|e| e.kind());
+        assert_eq!(none, Err(std::io::ErrorKind::WouldBlock), "Port Sync itself doesn't open the link");
+        let log = std::fs::read_to_string(t.state().join("sync.log")).unwrap();
+        assert!(log.contains("added a torrent link from 127.0.0.1") && !log.contains("SECRET42"), "{}", log);
+    }
+
     #[test]
     fn a_torrent_qbittorrent_refuses_is_not_logged_as_added() {
         let (q, t, mut c) = setup(Style::V5, "mcp-add-refused");

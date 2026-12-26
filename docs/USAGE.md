@@ -125,6 +125,8 @@ The AI can save a download into qBittorrent's default folder, into a folder list
 }
 ```
 
+A link can also point to this PC or another device on your network, such as `http://127.0.0.1:9117/…`, because indexers like Jackett and Prowlarr give out links like that. qBittorrent opens the link, not Port Sync, and the AI only learns whether qBittorrent took it. It does mean that an AI app misled by something it read could make qBittorrent send a request to a device at home. To check each link first, let your AI app ask before it uses `add_torrent`.
+
 `search` uses the search plugins you have turned on in qBittorrent's **Search** tab, which needs Python. The AI can't add, remove or change plugins. A search runs for up to 30 seconds. The AI sees each result's name, size, seeders, leechers, site and date, but not its download link: Jackett links hold its API key, and private trackers put your passkey in theirs. The AI adds a result by its number, and Port Sync passes the link to qBittorrent. Searches aren't logged. The plugins search over Windows' usual connection, not through qBittorrent's adapter binding, as when you search in qBittorrent yourself. Some plugins give a page on their site instead of a torrent link: qBittorrent 5.2 and later fetch the torrent through the plugin, and older versions may not load it, in which case add it from qBittorrent's Search tab.
 
 ## Settings
