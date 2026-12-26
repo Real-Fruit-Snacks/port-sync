@@ -194,6 +194,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
   .sky { position:relative; width:100%; align-self:center; inset:auto; height:clamp(16rem,71vw,26rem); max-height:76vw; mask-image:linear-gradient(to bottom in oklab,transparent,#000 17% 96%,transparent) }
   .sky img:not(.transfer) { mask-image:none }
   .sky img { object-position:54% 50% }
+  .sky .only-light { background-position:54% 50% }
   .sky .transfer { top:0; left:50%; width:100%; height:100%; max-width:none; object-position:center center }
   .intro { width:100%; padding:2.3rem 0 .75rem }
   .intro h1 { margin:1.1rem 0 1rem; font-size:clamp(4.05rem,17.8vw,6.2rem) }
