@@ -1,6 +1,6 @@
 [package]
 name = "port-sync"
-version = "3.3.1"
+version = "3.4.0"
 authors = ["Real-Fruit-Snacks"]
 description = "Sync qBittorrent’s listening port with Proton VPN"
 license = "MIT"

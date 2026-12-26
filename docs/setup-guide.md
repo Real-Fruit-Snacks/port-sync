@@ -43,11 +43,11 @@ Before starting transfers, check the selected network interface in qBittorrent a
 
 ### 7. Port sync
 
-1. Download `port-sync-3.3.1-offline.zip` and `SHA256SUMS.txt` from the [same release](https://github.com/Real-Fruit-Snacks/port-sync/releases/tag/v3.3.1).
+1. Download `port-sync-3.4.0-offline.zip` and `SHA256SUMS.txt` from the [same release](https://github.com/Real-Fruit-Snacks/port-sync/releases/tag/v3.4.0).
 2. Check the ZIP in PowerShell from your download folder. Compare the full hash with the line for that filename. Stop if they differ.
 
 ```powershell
-Get-FileHash .\port-sync-3.3.1-offline.zip -Algorithm SHA256
+Get-FileHash .\port-sync-3.4.0-offline.zip -Algorithm SHA256
 ```
 
 3. Extract all files. Review `install.ps1`, open PowerShell in the extracted folder and run it as your usual Windows user.
