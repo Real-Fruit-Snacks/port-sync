@@ -852,6 +852,8 @@ pub(crate) mod tests {
         let (q, _t, mut c) = setup(Style::V4, "mcp-filter4");
         tool_json(&mut c, "list_torrents", json!({"filter": "stopped"}));
         assert!(info_query(&q).contains("filter=paused"), "{}", info_query(&q));
+        tool_json(&mut c, "list_torrents", json!({"filter": "running"}));
+        assert!(info_query(&q).contains("filter=resumed"), "{}", info_query(&q));
         let (failed, text) = tool(&mut c, "list_torrents", json!({"filter": "bogus"}));
         assert!(failed);
         assert!(text.contains("stalled_downloading"), "{}", text);
@@ -997,6 +999,67 @@ pub(crate) mod tests {
         assert!(actions(&q).is_empty());
         let (failed, text) = tool(&mut c, "add_torrent", json!({"url": format!("MAGNET:?xt=urn:btih:{}", "f".repeat(40))}));
         assert!(!failed, "{}", text);
+    }
+
+    #[test]
+    fn a_torrent_qbittorrent_refuses_is_not_logged_as_added() {
+        let (q, t, mut c) = setup(Style::V5, "mcp-add-refused");
+        let magnet = json!({"url": format!("magnet:?xt=urn:btih:{}", "d".repeat(40))});
+        for (status, text) in [(200, "Fails."), (415, "Not a torrent")] {
+            q.state.lock().unwrap().answers.insert("/api/v2/torrents/add".into(), (status, text.into()));
+            let (failed, text) = tool(&mut c, "add_torrent", magnet.clone());
+            assert!(failed && !text.contains("Added"), "{}", text);
+        }
+        assert_eq!(last_log(&t), "");
+        let st = q.state.lock().unwrap();
+        assert_eq!((st.logins, st.logouts), (2, 2), "logs out after a failure too");
+    }
+
+    #[test]
+    fn a_ban_is_named_and_waited_out() {
+        let (q, _t, mut c) = setup(Style::V5, "mcp-banned");
+        q.state.lock().unwrap().banned = true;
+        for _ in 0..3 {
+            let (failed, text) = tool(&mut c, "list_torrents", json!({}));
+            assert!(failed && text.contains("it has banned this PC"), "{}", text);
+        }
+        assert_eq!(q.state.lock().unwrap().logins, 1, "asking again doesn't try again");
+    }
+
+    #[test]
+    fn details_name_every_tracker_state_and_stop_at_200_files() {
+        let (q, _t, mut c) = setup(Style::V5, "mcp-details-many");
+        let states = ["disabled", "not contacted", "working", "updating", "not working", "tracker error", "unreachable", "unknown"];
+        {
+            let mut st = q.state.lock().unwrap();
+            let tracker = |i| json!({"url": "https://tracker.example/announce", "status": i, "msg": "", "num_peers": 0});
+            let mut trackers: Vec<Value> = (0..states.len()).map(tracker).collect();
+            trackers.push(json!({"url": 5}));
+            st.trackers.insert(ALPHA.into(), trackers);
+            let file = |i| json!({"name": format!("f{}", i), "size": 1, "progress": 0});
+            st.files.insert(ALPHA.into(), (0..203).map(file).collect());
+        }
+        let v = tool_json(&mut c, "torrent_details", json!({"hash": ALPHA}));
+        let got: Vec<&str> = v["trackers"].as_array().unwrap().iter().map(|t| t["status"].as_str().unwrap()).collect();
+        assert_eq!(got[..8], states);
+        assert_eq!(got[8], "unknown");
+        assert_eq!(v["files"].as_array().unwrap().len(), 200);
+        assert_eq!((&v["files_total"], &v["files_left_out"]), (&json!(203), &json!(3)));
+    }
+
+    #[test]
+    fn answers_of_another_shape_are_errors_not_empty_lists() {
+        let (q, _t, mut c) = setup(Style::V5, "mcp-shapes");
+        let answer = |path: &str, text: &str| q.state.lock().unwrap().answers.insert(path.into(), (200, text.into()));
+        answer("/api/v2/torrents/info", "{}");
+        assert_eq!(tool(&mut c, "list_torrents", json!({})), (true, "torrents/info did not answer a list".into()));
+        let (failed, text) = tool(&mut c, "pause", json!({"hashes": [ALPHA]}));
+        assert!(failed && text.ends_with("Nothing was changed."), "{}", text);
+        answer("/api/v2/search/start", "{}");
+        assert_eq!(tool(&mut c, "search", json!({"pattern": "x"})), (true, "search/start did not answer an id".into()));
+        answer("/api/v2/app/webapiVersion", "a page");
+        assert!(tool(&mut c, "resume", json!({"hashes": ["all"]})).0);
+        assert!(actions(&q).is_empty(), "{:?}", actions(&q));
     }
 
     #[test]
