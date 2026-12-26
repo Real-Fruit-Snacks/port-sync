@@ -31,8 +31,6 @@ const TORRENT_FIELDS: [&str; 12] =
     ["hash", "name", "state", "progress", "size", "dlspeed", "upspeed", "num_seeds", "num_complete", "num_leechs", "num_incomplete", "eta"];
 const PROPERTY_FIELDS: [&str; 8] = ["save_path", "total_size", "addition_date", "comment", "peers", "peers_total", "seeds", "seeds_total"];
 
-const REFUSED: &str = "qBittorrent refused the Web UI login (wrong password, or address banned). Port Sync will not try again until its password file changes or 30 minutes pass.";
-
 /// qBittorrent's filter names. `stopped`/`paused` and `running`/`resumed` are the same filter
 /// under the names of Web API 2.11 and later, and of earlier versions.
 pub const FILTERS: [&str; 16] = [
@@ -95,23 +93,33 @@ fn has_downloader(v: (u32, u32, u32)) -> bool {
 
 const OLD_DOWNLOADER: &str = " This qBittorrent is older than 5.2 and can't fetch a result through its search plugin, so this one may not load. If it doesn't appear, add it from qBittorrent's Search tab.";
 
+/// Why there is no session, and what ends the wait.
+fn refused(wait: sync::Wait) -> String {
+    match wait {
+        sync::Wait::Until(at) => format!(
+            "qBittorrent refused the Web UI login (wrong user name or password). Port Sync tries again at {}, or at once when the user clicks Sync now in its tray menu.",
+            crate::clock::minute(at)
+        ),
+        sync::Wait::Ban => "qBittorrent refused the Web UI login: it has banned this PC for a while after too many failed logins. The user can correct the login, quit and reopen qBittorrent, then click Sync now in Port Sync's tray menu.".into(),
+        sync::Wait::User => "qBittorrent refused the Web UI login (wrong user name or password). Port Sync has stopped trying, so that qBittorrent doesn't ban this PC. The user has to correct qbitUser or the password, then click Sync now in Port Sync's tray menu.".into(),
+    }
+}
+
 /// Logs in with Port Sync's saved password. After a refusal, by this or any other process,
-/// it doesn't try again until the password file changes or 30 minutes pass: qBittorrent bans
-/// an address after 5 failures, and each AI session runs its own `--mcp`.
-pub fn session(s: &Settings, _ctx: &mut Ctx) -> Result<qbit::Session, String> {
-    if sync::login_refused_recently(s) {
-        return Err(REFUSED.into());
+/// it waits as the tray does: qBittorrent bans an address after 5 failures, and each AI
+/// session runs its own `--mcp`.
+pub fn session(s: &Settings, ctx: &mut Ctx) -> Result<qbit::Session, String> {
+    if let Some(wait) = ctx.refusals.wait(s) {
+        return Err(refused(wait));
     }
     let password = platform::read_password(&s.pass_file())?;
     match qbit::login(&s.qbit_url, &s.qbit_user, &password) {
         Ok(session) => {
-            sync::clear_login_refused(s);
+            ctx.refusals.clear(s);
             Ok(session)
         }
-        Err(qbit::LoginError::Rejected) => {
-            sync::note_login_refused(s);
-            Err(REFUSED.into())
-        }
+        Err(qbit::LoginError::Rejected) => Err(refused(ctx.refusals.note(s, false))),
+        Err(qbit::LoginError::Banned) => Err(refused(ctx.refusals.note(s, true))),
         Err(qbit::LoginError::Unreachable) => {
             Err(format!("qBittorrent's Web UI did not answer at {}. Is qBittorrent running with the Web UI on?", s.qbit_url))
         }
@@ -986,10 +994,18 @@ pub(crate) mod tests {
         let (settings, _) = crate::config::resolve(&c.args);
         let mut tray = crate::sync::Syncer::new(settings, false);
         tray.adapter_up = |_| true;
-        assert_eq!(tray.cycle(), crate::sync::Outcome::Problem(crate::sync::LOGIN_REJECTED.into()));
+        assert!(matches!(tray.cycle(), crate::sync::Outcome::Problem(m) if m.starts_with(crate::sync::LOGIN_REJECTED)));
         let v = tool_json(&mut c, "status", json!({}));
         assert!(v["qbittorrent_error"].as_str().unwrap().contains("refused"), "{}", v);
         assert_eq!(q.state.lock().unwrap().logins, 1, "only the tray's try");
+        // The tray stops trying after its third, and the AI is told what the user can do.
+        for _ in 0..2 {
+            tray.sync_now();
+            tray.cycle();
+        }
+        let v = tool_json(&mut c, "status", json!({}));
+        assert!(v["qbittorrent_error"].as_str().unwrap().contains("click Sync now"), "{}", v);
+        assert_eq!(q.state.lock().unwrap().logins, 3);
         // A new password file: try again, and a good login clears the refusal for everyone.
         std::thread::sleep(std::time::Duration::from_millis(20));
         save_password(&t, "p");

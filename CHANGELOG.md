@@ -12,7 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 ### Fixed
 
 - Connect to a Web UI at an `https://` address. Every one was reported as not running.
-- Restarting Port Sync after qBittorrent refused the login no longer uses up another try. It waits for a new password file or the rest of the 30 minutes, so restarts can't get the address banned.
+- A refused login no longer leads to qBittorrent's ban. Port Sync tried it again every 30 minutes and at every start, until the fifth failure got the PC banned. It now tries again by itself twice, after 2 and 10 minutes, and then waits for you. **Sync now**, starting Port Sync yourself, and a new `qbitUrl`, `qbitUser` or password file try at once. The status window and the notification say when the next try is, or what to do.
 - `install.ps1` removes its partial download when it fails or is stopped. A `-Source` file saved next to the release's `SHA256SUMS.txt` is now checked against it, and the uninstall line it prints uses the installer from the installed version.
 - Report a certificate Windows doesn't trust, or an `https://` address that doesn't answer with HTTPS, as an HTTPS problem, with the reason in `sync.log`.
 

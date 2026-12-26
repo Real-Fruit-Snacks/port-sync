@@ -51,6 +51,7 @@ pub struct Ctx {
     pub results_from: String,
     /// How long a search may run before it is stopped.
     pub search_wait: std::time::Duration,
+    pub refusals: crate::sync::Refusals,
 }
 
 /// A search result the AI can add by its number.
@@ -63,7 +64,13 @@ pub struct Found {
 
 impl Ctx {
     pub fn new(args: Args) -> Ctx {
-        Ctx { args, results: Vec::new(), results_from: String::new(), search_wait: std::time::Duration::from_secs(30) }
+        Ctx {
+            args,
+            results: Vec::new(),
+            results_from: String::new(),
+            search_wait: std::time::Duration::from_secs(30),
+            refusals: Default::default(),
+        }
     }
 }
 

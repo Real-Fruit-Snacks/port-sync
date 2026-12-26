@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 pub enum LoginError {
-    /// qBittorrent answered, and refused: a wrong password, or the address is banned.
+    /// qBittorrent answered, and refused: a wrong user name or password. It counts these.
     Rejected,
+    /// It refuses this address for now, after too many failed logins. It doesn't count these.
+    Banned,
     /// Nothing answered: qBittorrent isn't running, or the Web UI is off.
     Unreachable,
     /// Something answered, but not with a secure connection Windows accepts, so the password
@@ -115,7 +117,8 @@ fn body_text(path: &str, mut r: Response) -> Result<String, String> {
 pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginError> {
     let a = agent();
     match a.post(format!("{}/api/v2/auth/login", base)).send_form([("username", user), ("password", password)]) {
-        // Any HTTP error (401, 403) means it answered: a bad login or a ban.
+        Ok(r) if r.status().as_u16() == 403 => Err(LoginError::Banned),
+        // Any other HTTP error (401) means it answered: a bad login.
         Ok(r) if r.status().as_u16() >= 400 => Err(LoginError::Rejected),
         Ok(mut r) => {
             let cookies = cookie_pairs(&r);

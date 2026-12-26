@@ -48,6 +48,8 @@ fn run_once(args: &config::Args) -> i32 {
     }
     sync::move_legacy_state(&s.settings, &mut s.log);
     s.log.line(&format!("port-sync {} watching {}", VERSION, s.settings.proton_logs.display()));
+    // Run by hand or by a script: a refused login that is waiting is tried too.
+    s.sync_now();
     let result = s.cycle();
     // Keep the on-disk log compatible with 2.x and label the final CLI result.
     let line = match &result {

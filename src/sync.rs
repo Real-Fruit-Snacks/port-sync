@@ -4,14 +4,20 @@
 use crate::config::Settings;
 use crate::log::Logger;
 use crate::{platform, proton, qbit};
+use std::io::Write;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
-/// After a rejected login, try again after 30 minutes even if the password file is
-/// unchanged (qBittorrent bans an address after 5 failed logins in a row).
-pub const AUTH_RETRY: Duration = Duration::from_secs(1800);
+/// The pauses before a refused login is tried again by itself. qBittorrent bans an address at
+/// its 5th failed login, and only a good login, a restart or the end of the ban clears that
+/// count. So after these there are no more tries until the user changes something or asks.
+const RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(120), Duration::from_secs(600)];
+/// While the address is banned a try isn't counted, so these go on until the ban ends.
+const BAN_RETRY: Duration = Duration::from_secs(1800);
 
-pub const LOGIN_REJECTED: &str = "Web UI login rejected (wrong password, or address banned). Fix the password, fully quit and reopen qBittorrent; next try when the password file changes or in 30 min.";
+/// How the message about a refused login starts.
+pub const LOGIN_REJECTED: &str = "Web UI login rejected";
+pub const BANNED: &str = "Web UI login rejected (address banned), next try within 30 min. qBittorrent blocks this PC for a while after too many failed logins. Check qbitUser and the password, then quit and reopen qBittorrent and click Sync now.";
 pub const NOT_REACHABLE: &str = "qBittorrent Web UI not reachable (not running?) - will retry";
 /// How the message starts when an https Web UI can't be trusted or doesn't speak TLS.
 pub const TLS_FAILED: &str = "Web UI secure connection failed";
@@ -19,33 +25,114 @@ pub const NO_PORT: &str = "no forwarded port in the Proton VPN log yet - waiting
 /// How the message starts when qBittorrent doesn't take the VPN adapter.
 pub const IFACE_FAILED: &str = "failed to set network interface";
 
-/// A refused login, shared through the state folder by the tray and every `--mcp` process:
-/// qBittorrent counts failed logins per address, whoever made them, and bans it after 5.
-/// The file holds the password file's time when the login was refused.
+/// What a refused login is waiting for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wait {
+    /// The next try by itself.
+    Until(SystemTime),
+    /// The end of qBittorrent's ban, looked for every 30 minutes.
+    Ban,
+    /// The user: another try by itself could bring the ban.
+    User,
+}
+
+/// The logins refused since the last good one, shared through the state folder by the tray,
+/// `--once` and every `--mcp` process: qBittorrent counts them per address, whoever made them.
+/// `login-refused.txt` has a line for each, with the stamp of the login that was refused, after
+/// "banned " when the address was. The file's time is the last refusal's.
+#[derive(Default)]
+pub struct Refusals {
+    /// The same, when the file can't be written.
+    unsaved: Option<(String, SystemTime)>,
+}
+
 fn refused_file(s: &Settings) -> PathBuf {
     s.state_dir.join("login-refused.txt")
 }
 
-fn stamp_text(t: Option<SystemTime>) -> String {
-    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos().to_string()).unwrap_or_default()
+/// Changes with the address, the user name and the password file. Hashed, so the file doesn't
+/// repeat any of them.
+fn login_stamp(s: &Settings) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    (&s.qbit_url, &s.qbit_user, crate::config::modified(&s.pass_file())).hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
-/// Refused in the last 30 minutes, with the same password file.
-pub fn login_refused_recently(s: &Settings) -> bool {
-    let file = refused_file(s);
-    let Ok(text) = std::fs::read_to_string(&file) else { return false };
-    let recent = crate::config::modified(&file).and_then(|t| t.elapsed().ok()).is_some_and(|age| age < AUTH_RETRY);
-    recent && text.trim() == stamp_text(crate::config::modified(&s.pass_file()))
+impl Refusals {
+    fn read(&self, s: &Settings) -> (String, Option<SystemTime>) {
+        if let Some((text, at)) = &self.unsaved {
+            return (text.clone(), Some(*at));
+        }
+        let file = refused_file(s);
+        (std::fs::read_to_string(&file).unwrap_or_default(), crate::config::modified(&file))
+    }
+
+    /// Why this login shouldn't be tried now, or None when it may be: nothing was refused, it
+    /// isn't the login that was, or its pause is over.
+    pub fn wait(&self, s: &Settings) -> Option<Wait> {
+        let (text, at) = self.read(s);
+        let stamp = login_stamp(s);
+        if !text.lines().any(|l| l.trim_start_matches("banned ") == stamp) {
+            return None;
+        }
+        let failed = text.lines().filter(|l| !l.starts_with("banned ")).count();
+        let pause = match failed {
+            0 => BAN_RETRY,
+            n => match RETRY_PAUSES.get(n - 1) {
+                Some(pause) => *pause,
+                None => return Some(Wait::User),
+            },
+        };
+        let at = at.filter(|at| at.elapsed().is_ok_and(|age| age < pause))?;
+        Some(if failed == 0 { Wait::Ban } else { Wait::Until(at + pause) })
+    }
+
+    /// qBittorrent refused the login. Gives what the next try waits for.
+    pub fn note(&mut self, s: &Settings, banned: bool) -> Wait {
+        let (text, _) = self.read(s);
+        let stamp = login_stamp(s);
+        let text = if banned {
+            // The end of a ban clears qBittorrent's count, so only the bans stay.
+            let line = format!("banned {stamp}");
+            let bans = text.lines().filter(|l| l.starts_with("banned ") && *l != line);
+            bans.chain([line.as_str()]).map(|l| format!("{l}\n")).collect()
+        } else {
+            format!("{text}{stamp}\n")
+        };
+        let file = refused_file(s);
+        let saved = if banned || self.unsaved.is_some() {
+            std::fs::write(&file, &text)
+        } else {
+            // Appended, so two processes refused at the same moment both count.
+            let open = std::fs::OpenOptions::new().create(true).append(true).open(&file);
+            open.and_then(|mut f| f.write_all(format!("{stamp}\n").as_bytes()))
+        };
+        self.unsaved = saved.err().map(|_| (text, SystemTime::now()));
+        self.wait(s).unwrap_or(Wait::Until(SystemTime::now()))
+    }
+
+    /// A good login: qBittorrent starts counting from none again.
+    pub fn clear(&mut self, s: &Settings) {
+        self.unsaved = None;
+        let file = refused_file(s);
+        if file.is_file() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
-pub fn note_login_refused(s: &Settings) {
-    let _ = std::fs::write(refused_file(s), stamp_text(crate::config::modified(&s.pass_file())));
-}
-
-pub fn clear_login_refused(s: &Settings) {
-    let file = refused_file(s);
-    if file.exists() {
-        let _ = std::fs::remove_file(file);
+/// The message about a refused login: what it waits for, then what the user can do.
+fn rejected(wait: Wait) -> String {
+    match wait {
+        Wait::Until(at) => format!(
+            "{LOGIN_REJECTED} (wrong user name or password), next try at {}. Check qbitUser and the password, then click Sync now to try at once.",
+            crate::clock::minute(at)
+        ),
+        Wait::Ban => BANNED.into(),
+        Wait::User => format!(
+            "{LOGIN_REJECTED} (wrong user name or password), waiting for Sync now. Port Sync stopped trying by itself, so that qBittorrent doesn't ban this PC. Check qbitUser and the password, then click Sync now."
+        ),
     }
 }
 
@@ -81,8 +168,10 @@ pub struct Syncer {
     pub log: Logger,
     pub last_port: Option<u32>,
     pub last_check: Option<Instant>,
-    pub auth_failed_for: Option<SystemTime>,
-    pub auth_failed_at: Option<Instant>,
+    refusals: Refusals,
+    /// Try the login even if a refused one is waiting: the user asked, or changed it. Kept
+    /// until qBittorrent answers a login.
+    try_login: bool,
     /// What the last cycle saw, for the tray.
     pub proton_port: Option<u32>,
     pub qbit_port: Option<i64>,
@@ -107,8 +196,8 @@ impl Syncer {
             log,
             last_port: None,
             last_check: None,
-            auth_failed_for: None,
-            auth_failed_at: None,
+            refusals: Refusals::default(),
+            try_login: false,
             proton_port: None,
             qbit_port: None,
             rebound: None,
@@ -122,6 +211,8 @@ impl Syncer {
     #[cfg_attr(not(windows), allow(dead_code))] // the tray only
     pub fn reconfigure(&mut self, settings: Settings) {
         self.log.path = settings.sync_log();
+        let old = &self.settings;
+        self.try_login |= (&settings.qbit_url, &settings.qbit_user) != (&old.qbit_url, &old.qbit_user);
         self.settings = settings;
         self.last_check = None;
     }
@@ -145,27 +236,26 @@ impl Syncer {
         self.force_check();
     }
 
-    /// At the tray's start: a login refused less than 30 minutes ago, with the password file
-    /// unchanged, still counts. Another try would bring qBittorrent's ban closer.
+    /// At the tray's start. Started by hand, it tries the login whatever was refused before. At
+    /// sign-in a refused login goes on waiting, unless the PC has started since: a qBittorrent
+    /// on this PC has too then, and lost its count.
     #[cfg_attr(not(windows), allow(dead_code))] // the tray only
-    pub fn resume_refused_login(&mut self) {
-        if !login_refused_recently(&self.settings) {
-            return;
-        }
-        let age = crate::config::modified(&refused_file(&self.settings)).and_then(|t| t.elapsed().ok()).unwrap_or_default();
-        // None when the PC started after the refusal: qBittorrent has restarted too, and with
-        // it its count, so try again.
-        self.auth_failed_at = Instant::now().checked_sub(age);
-        self.auth_failed_for = crate::config::modified(&self.settings.pass_file());
-        if self.auth_failed_at.is_some() {
-            let left = (AUTH_RETRY.saturating_sub(age).as_secs() / 60).max(1);
-            self.log
-                .line(&format!("Web UI login was refused before the restart; next try when the password file changes or in {} min", left));
+    pub fn started(&mut self, by_hand: bool) {
+        let refused = crate::config::modified(&refused_file(&self.settings)).and_then(|t| t.elapsed().ok());
+        if by_hand {
+            self.try_login = true;
+        } else if refused.is_some_and(|age| age > platform::uptime()) && crate::config::on_this_pc(&self.settings.qbit_url) {
+            self.refusals.clear(&self.settings);
         }
     }
 
+    /// The user asked for a sync: ask qBittorrent at once, even if a refused login is waiting.
+    pub fn sync_now(&mut self) {
+        self.try_login = true;
+        self.force_check();
+    }
+
     /// Make the next cycle ask qBittorrent even if Proton's port hasn't changed.
-    #[cfg_attr(not(windows), allow(dead_code))] // the tray only
     pub fn force_check(&mut self) {
         self.last_check = None;
     }
@@ -202,16 +292,13 @@ impl Syncer {
             return Ok(Outcome::InSync { port });
         }
 
-        // After a rejected login, wait for the password file to change or 30 minutes to pass.
-        let pass_file = self.settings.pass_file();
-        let stamp = crate::config::modified(&pass_file);
-        if let (Some(failed_for), Some(at)) = (self.auth_failed_for, self.auth_failed_at) {
-            if Some(failed_for) == stamp && at.elapsed() < AUTH_RETRY {
-                return Ok(Outcome::Problem(LOGIN_REJECTED.into()));
-            }
+        if let Some(wait) = self.refusals.wait(&self.settings).filter(|_| !self.try_login) {
+            let m = rejected(wait);
+            self.log.note(&m);
+            return Ok(Outcome::Problem(m));
         }
 
-        let password = match platform::read_password(&pass_file) {
+        let password = match platform::read_password(&self.settings.pass_file()) {
             Ok(p) => p,
             Err(m) => {
                 self.log.note(&m);
@@ -220,15 +307,14 @@ impl Syncer {
         };
         let session = match qbit::login(&self.settings.qbit_url, &self.settings.qbit_user, &password) {
             Ok(s) => s,
-            Err(qbit::LoginError::Rejected) => {
-                self.auth_failed_for = stamp;
-                self.auth_failed_at = Some(Instant::now());
-                note_login_refused(&self.settings);
-                self.log.line(LOGIN_REJECTED);
-                return Ok(Outcome::Problem(LOGIN_REJECTED.into()));
+            Err(e @ (qbit::LoginError::Rejected | qbit::LoginError::Banned)) => {
+                self.try_login = false;
+                let m = rejected(self.refusals.note(&self.settings, matches!(e, qbit::LoginError::Banned)));
+                self.log.line(&m);
+                self.log.last_note = m.clone();
+                return Ok(Outcome::Problem(m));
             }
             Err(qbit::LoginError::Unreachable) => {
-                self.auth_failed_for = None;
                 self.log.note(NOT_REACHABLE);
                 self.qbit_port = None;
                 return Ok(Outcome::Waiting(NOT_REACHABLE.into()));
@@ -240,8 +326,8 @@ impl Syncer {
                 return Ok(Outcome::Problem(m));
             }
         };
-        self.auth_failed_for = None;
-        clear_login_refused(&self.settings);
+        self.try_login = false;
+        self.refusals.clear(&self.settings);
         let mut result = self.set_if_needed(&session, port);
         if matches!(&result, Ok(o) if o.ok()) {
             if let Err(m) = self.keep_on_adapter(&session) {

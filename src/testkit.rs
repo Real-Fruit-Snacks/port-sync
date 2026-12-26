@@ -58,6 +58,8 @@ pub struct Fake {
     pub upnp: bool,
     pub style: Style,
     pub banned: bool,
+    /// Wrong logins since the last good one. The fifth gets the address banned.
+    pub failed: u32,
     /// setPreferences is accepted but changes nothing.
     pub stuck: bool,
     /// Logins succeed but the session is forgotten at once, so every later call gets a 403.
@@ -171,6 +173,7 @@ impl FakeQbit {
             upnp: true,
             style,
             banned: false,
+            failed: 0,
             stuck: false,
             forget: false,
             interface: String::new(),
@@ -280,6 +283,7 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                 if s.banned {
                     (403, String::new(), "Your IP address has been banned after too many failed authentication attempts.".into())
                 } else if f.get("username").map(|u| u.as_str()) == Some("admin") && f.get("password") == Some(&s.password) {
+                    s.failed = 0;
                     let sid = format!("sid{}", s.next_sid);
                     s.next_sid += 1;
                     if !s.forget {
@@ -290,6 +294,8 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
                         Style::V5 => (204, format!("Set-Cookie: QBT_SID_8080={}; HttpOnly; path=/\r\n", sid), String::new()),
                     }
                 } else {
+                    s.failed += 1;
+                    s.banned = s.failed >= 5;
                     match s.style {
                         Style::V4 => (200, String::new(), "Fails.".into()),
                         Style::V5 => (401, String::new(), "Fails.".into()),

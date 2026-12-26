@@ -106,6 +106,10 @@ fn once_exits_1_when_the_login_is_rejected() {
     assert_eq!(code, 1);
     assert!(out.contains("[x] Sync failed"));
     assert!(out.contains("Web UI login rejected"), "{}", out);
+    // Run by hand or by a script, it tries again whatever was refused before.
+    q.state.lock().unwrap().password = "wrong".into();
+    let (code, out, _) = once(&t, &q.url);
+    assert_eq!(code, 0, "{}", out);
 }
 
 #[test]

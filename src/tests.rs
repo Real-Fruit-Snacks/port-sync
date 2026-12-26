@@ -7,12 +7,12 @@
 use crate::config::{self, Settings};
 use crate::log::Logger;
 use crate::proton;
-use crate::sync::{Outcome, Rebound, Syncer, AUTH_RETRY, IFACE_FAILED, LOGIN_REJECTED, NOT_REACHABLE, NO_PORT};
+use crate::sync::{Outcome, Rebound, Syncer, IFACE_FAILED, LOGIN_REJECTED, NOT_REACHABLE, NO_PORT};
 use crate::testkit::{FakeQbit, Style, TempDir};
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -58,6 +58,22 @@ fn last_log(s: &Settings) -> String {
 fn ago(secs: u64) -> Instant {
     Instant::now().checked_sub(Duration::from_secs(secs)).expect("uptime is longer than the test's look-back")
 }
+
+/// The message about a refused login.
+fn refused(o: Outcome) -> String {
+    match o {
+        Outcome::Problem(m) if m.starts_with(LOGIN_REJECTED) => m,
+        other => panic!("not a refused login: {:?}", other),
+    }
+}
+
+/// Makes the last refused login this old.
+fn refused_ago(s: &Settings, age: Duration) {
+    let file = std::fs::File::options().write(true).open(s.state_dir.join("login-refused.txt")).unwrap();
+    file.set_modified(SystemTime::now() - age).unwrap();
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------
 // The same scenarios against the stand-in and, when configured, a real qBittorrent
@@ -189,7 +205,7 @@ fn stops_after_a_rejected_login_until_the_file_changes(q: &dyn Qbit) {
     let mut s = fresh(q, &t);
     proton_log(&t, &["Port pair 48400->48400"]);
     write_password(&s.settings, "definitely-wrong");
-    assert_eq!(s.cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    refused(s.cycle());
     assert!(last_log(&s.settings).contains("login rejected"));
     let before = log_lines(&s.settings).len();
     s.last_check = None;
@@ -200,18 +216,18 @@ fn stops_after_a_rejected_login_until_the_file_changes(q: &dyn Qbit) {
     write_password(&s.settings, &q.password()); // a new file: tries again
                                                 // Some filesystems keep whole-second times; make sure the stamp moves.
     let f = std::fs::File::options().write(true).open(s.settings.pass_file()).unwrap();
-    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(2)).unwrap();
+    f.set_modified(SystemTime::now() + Duration::from_secs(2)).unwrap();
     assert!(s.cycle().ok());
     assert_eq!(q.prefs().0, 48400);
 }
 
-fn tries_again_after_30_minutes(q: &dyn Qbit) {
-    let t = TempDir::new("auth30");
+fn tries_again_after_a_pause(q: &dyn Qbit) {
+    let t = TempDir::new("auth-pause");
     let mut s = fresh(q, &t);
     proton_log(&t, &["Port pair 48500->48500"]);
     write_password(&s.settings, "definitely-wrong");
     assert!(!s.cycle().ok());
-    s.auth_failed_at = Some(ago(AUTH_RETRY.as_secs() + 1));
+    refused_ago(&s.settings, 11 * MINUTE);
     let before = log_lines(&s.settings).len();
     assert!(!s.cycle().ok());
     assert_eq!(log_lines(&s.settings).len(), before + 1, "it tried, and logged the rejection again");
@@ -239,7 +255,7 @@ both!(fake_leaves_correct_port, real_leaves_correct_port, leaves_a_correct_port_
 both!(fake_recheck, real_recheck, puts_the_port_back_at_the_next_recheck);
 both!(fake_follows_new_port, real_follows_new_port, follows_a_new_port_at_once);
 both!(fake_auth_backoff, real_auth_backoff, stops_after_a_rejected_login_until_the_file_changes);
-both!(fake_auth_retry, real_auth_retry, tries_again_after_30_minutes);
+both!(fake_auth_retry, real_auth_retry, tries_again_after_a_pause);
 
 // ---------------------------------------------------------------------------
 // The stand-in only: things a real qBittorrent can't easily be made to do
@@ -266,7 +282,7 @@ fn a_banned_address_counts_as_a_rejected_login() {
     let t = TempDir::new("ban");
     let mut s = fresh(&q, &t);
     proton_log(&t, &["Port pair 40200->40200"]);
-    assert_eq!(s.cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    refused(s.cycle());
 }
 
 #[cfg(windows)]
@@ -312,22 +328,20 @@ fn a_restarted_tray_waits_out_a_refused_login() {
     write_password(&set, "wrong");
     let start = || {
         let mut s = Syncer::new(set.clone(), false);
-        s.resume_refused_login();
+        s.started(false);
         s
     };
     let logins = || q.state.lock().unwrap().logins;
-    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    refused(start().cycle());
     assert_eq!(logins(), 1);
 
-    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    refused(start().cycle());
     assert_eq!(logins(), 1, "no new try");
-    assert!(last_log(&set).contains("refused"), "{}", last_log(&set));
+    assert!(last_log(&set).contains("login rejected"), "{}", last_log(&set));
 
-    // Half an hour after the refusal it tries again.
-    let file = std::fs::File::options().write(true).open(t.state().join("login-refused.txt")).unwrap();
-    file.set_modified(std::time::SystemTime::now() - AUTH_RETRY - Duration::from_secs(1)).unwrap();
-    drop(file);
-    assert_eq!(start().cycle(), Outcome::Problem(LOGIN_REJECTED.into()));
+    // After a pause it tries again.
+    refused_ago(&set, 31 * MINUTE);
+    refused(start().cycle());
     assert_eq!(logins(), 2);
 
     // A new password is tried at once.
@@ -335,6 +349,244 @@ fn a_restarted_tray_waits_out_a_refused_login() {
     write_password(&set, "p");
     assert!(start().cycle().ok());
     assert_eq!(logins(), 3);
+}
+
+#[test]
+fn a_corrected_login_is_tried_at_once() {
+    for fix in ["user", "address", "password"] {
+        for restart in [false, true] {
+            let (q, other) = (FakeQbit::start("p", 6881, Style::V5), FakeQbit::start("another", 6881, Style::V5));
+            let t = TempDir::new("refused-fix");
+            proton_log(&t, &["Port pair 40261->40261"]);
+            let good = settings(&t, &q.url);
+            let mut bad = good.clone();
+            match fix {
+                "user" => bad.qbit_user = "wrong".into(),
+                "address" => bad.qbit_url = other.url.clone(),
+                _ => {}
+            }
+            write_password(&bad, if fix == "password" { "wrong" } else { "p" });
+            let mut s = Syncer::new(bad, false);
+            refused(s.cycle());
+            refused(s.cycle());
+            assert_eq!(q.state.lock().unwrap().logins + other.state.lock().unwrap().logins, 1);
+
+            if fix == "password" {
+                std::thread::sleep(Duration::from_millis(20));
+                write_password(&good, "p");
+            } else {
+                s.reconfigure(good.clone());
+            }
+            if restart {
+                s = Syncer::new(good.clone(), false);
+                s.started(false);
+            }
+            let o = s.cycle();
+            assert!(o.ok(), "{} corrected, restart {}: {:?}", fix, restart, o);
+        }
+    }
+}
+
+#[test]
+fn going_back_to_an_earlier_user_name_is_tried_at_once_too() {
+    let q = FakeQbit::start("new", 6881, Style::V5);
+    let t = TempDir::new("refused-back");
+    proton_log(&t, &["Port pair 40262->40262"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "p");
+    let mut s = Syncer::new(set.clone(), false);
+    refused(s.cycle());
+    s.reconfigure(Settings { qbit_user: "root".into(), ..set.clone() });
+    refused(s.cycle());
+    assert_eq!(q.state.lock().unwrap().logins, 2);
+    q.state.lock().unwrap().password = "p".into();
+    s.reconfigure(set);
+    assert!(s.cycle().ok());
+}
+
+#[test]
+fn a_first_install_picks_up_a_password_typed_into_qbittorrent_late() {
+    let q = FakeQbit::start("not-set-yet", 6881, Style::V5);
+    let t = TempDir::new("refused-install");
+    proton_log(&t, &["Port pair 40263->40263"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "p");
+    // The installer's test run, then the tray it starts.
+    let mut once = Syncer::new(set.clone(), false);
+    once.sync_now();
+    refused(once.cycle());
+    let mut tray = Syncer::new(set.clone(), false);
+    tray.started(true);
+    refused(tray.cycle());
+    assert_eq!(q.state.lock().unwrap().logins, 2, "a start by hand tries at once");
+
+    q.state.lock().unwrap().password = "p".into();
+    refused(tray.cycle());
+    assert_eq!(q.state.lock().unwrap().logins, 2);
+    refused_ago(&set, 11 * MINUTE);
+    assert!(tray.cycle().ok(), "found by itself");
+}
+
+#[test]
+fn a_login_that_stays_wrong_doesnt_get_this_pc_banned() {
+    for style in [Style::V4, Style::V5] {
+        let q = FakeQbit::start("p", 6881, style);
+        let t = TempDir::new("refused-days");
+        proton_log(&t, &["Port pair 40264->40264"]);
+        let set = settings(&t, &q.url);
+        write_password(&set, "wrong");
+        let mut s = Syncer::new(set.clone(), false);
+        s.started(false);
+        for hour in 1..=48 {
+            refused(s.cycle());
+            refused(s.cycle());
+            refused_ago(&set, 61 * MINUTE);
+            if hour % 5 == 0 {
+                s = Syncer::new(set.clone(), false);
+                s.started(false);
+            }
+        }
+        {
+            let mut st = q.state.lock().unwrap();
+            assert_eq!((st.logins, st.banned), (3, false));
+            st.password = "wrong".into();
+        }
+        // The password corrected in qBittorrent only: "Sync now" tries it at once.
+        s.sync_now();
+        assert!(s.cycle().ok());
+    }
+}
+
+#[test]
+fn sync_now_tries_a_refused_login_until_qbittorrent_answers() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-now");
+    proton_log(&t, &["Port pair 40265->40265"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "wrong");
+    let mut s = Syncer::new(set.clone(), false);
+    let logins = || q.state.lock().unwrap().logins;
+    refused(s.cycle());
+    s.sync_now();
+    refused(s.cycle());
+    refused(s.cycle());
+    assert_eq!(logins(), 2, "one try per click");
+
+    // Clicked while the VPN is down, and then while nothing answers.
+    s.adapter_up = |_| false;
+    s.sync_now();
+    assert!(matches!(s.cycle(), Outcome::Waiting(_)));
+    s.adapter_up = |_| true;
+    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    s.settings.qbit_url = format!("http://127.0.0.1:{}", free);
+    assert_eq!(s.cycle(), Outcome::Waiting(NOT_REACHABLE.into()));
+    s.settings.qbit_url = q.url.clone();
+    refused(s.cycle());
+    refused(s.cycle());
+    assert_eq!(logins(), 3);
+    // Picking an adapter isn't a reason to try the login.
+    s.picked("");
+    refused(s.cycle());
+    assert_eq!(logins(), 3);
+}
+
+#[test]
+fn a_banned_address_tries_again_until_the_ban_ends() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-ban");
+    proton_log(&t, &["Port pair 40266->40266"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "wrong");
+    q.state.lock().unwrap().banned = true;
+    let mut s = Syncer::new(set.clone(), false);
+    let first = refused(s.cycle());
+    assert!(first.contains("banned") && first.contains("Sync now"), "{}", first);
+    for tries in 2..8 {
+        refused_ago(&set, 29 * MINUTE);
+        refused(s.cycle());
+        refused_ago(&set, 31 * MINUTE);
+        assert_eq!(refused(s.cycle()), first, "the same message, so one notification");
+        assert_eq!(q.state.lock().unwrap().logins, tries);
+    }
+    // The ban is over and the password still wrong: a few tries again, then no more.
+    {
+        let mut st = q.state.lock().unwrap();
+        (st.banned, st.failed, st.logins) = (false, 0, 0);
+    }
+    for _ in 0..20 {
+        refused_ago(&set, 61 * MINUTE);
+        refused(s.cycle());
+    }
+    let st = q.state.lock().unwrap();
+    assert_eq!((st.logins, st.banned), (3, false));
+}
+
+#[test]
+fn a_refused_login_that_cant_be_saved_is_still_remembered() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-unsaved");
+    proton_log(&t, &["Port pair 40267->40267"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "wrong");
+    std::fs::create_dir(t.state().join("login-refused.txt")).unwrap();
+    let mut s = Syncer::new(set, false);
+    for _ in 0..6 {
+        refused(s.cycle());
+    }
+    assert_eq!(q.state.lock().unwrap().logins, 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn signing_in_after_a_restart_of_this_pc_tries_a_refused_login() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-boot");
+    proton_log(&t, &["Port pair 40268->40268"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "wrong");
+    let mut s = Syncer::new(set.clone(), false);
+    for _ in 0..4 {
+        s.sync_now();
+        refused(s.cycle());
+    }
+    q.state.lock().unwrap().password = "wrong".into();
+    let at_sign_in = |set: &Settings| {
+        let mut s = Syncer::new(set.clone(), false);
+        s.started(false);
+        s
+    };
+    refused(at_sign_in(&set).cycle());
+    // qBittorrent restarted with the PC, and lost its count.
+    refused_ago(&set, crate::platform::uptime() + MINUTE);
+    refused(s.cycle());
+    // One on another device didn't.
+    let nas = Settings { qbit_url: "http://nas.lan:8080".into(), ..set.clone() };
+    at_sign_in(&nas);
+    refused(s.cycle());
+    assert!(at_sign_in(&set).cycle().ok());
+}
+
+#[test]
+fn the_refused_login_message_says_what_it_waits_for_and_what_to_do() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("refused-text");
+    proton_log(&t, &["Port pair 40269->40269"]);
+    let set = settings(&t, &q.url);
+    write_password(&set, "wrong");
+    let mut s = Syncer::new(set.clone(), false);
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let m = refused(s.cycle());
+        assert_eq!(refused(s.cycle()), m, "the same while it waits, so one notification");
+        assert!(m.contains("Sync now") && m.contains("password"), "{}", m);
+        assert!(m.encode_utf16().count() < 256, "a notification holds 255 characters: {}", m);
+        seen.push(m);
+        refused_ago(&set, 61 * MINUTE);
+    }
+    assert!(seen[..2].iter().all(|m| m.contains(", next try at ")), "{:?}", seen);
+    assert!(seen[2].contains(", waiting for Sync now"), "{:?}", seen);
+    let logged = log_lines(&set).iter().filter(|l| l.contains(LOGIN_REJECTED)).count();
+    assert_eq!(logged, 3, "each try is logged, the waiting isn't: {:?}", log_lines(&set));
 }
 
 #[test]
