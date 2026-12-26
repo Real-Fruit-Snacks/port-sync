@@ -14,6 +14,8 @@ const MAX_PATTERN: usize = 200;
 /// Text such as a search result's name or a tracker's message comes from strangers: one line,
 /// this long at most.
 const MAX_FOUND_TEXT: usize = 200;
+/// The names of torrents and their files, which can be long paths.
+const MAX_NAME: usize = 500;
 const SEARCH_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 /// Tries at deleting a finished search, and the pause between them.
 const DELETE_TRIES: u32 = 3;
@@ -183,7 +185,7 @@ fn list_torrents(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, St
         };
         let all = q.get_json(&format!("/api/v2/torrents/info?filter={}&sort=added_on&reverse=true", filter))?;
         let all = all.as_array().ok_or("torrents/info did not answer a list")?;
-        let torrents: Vec<Value> = all.iter().take(MAX_TORRENTS).map(|t| pick(t, &TORRENT_FIELDS)).collect();
+        let torrents: Vec<Value> = all.iter().take(MAX_TORRENTS).map(|t| with_safe_name(pick(t, &TORRENT_FIELDS))).collect();
         let mut v = json!({ "total": all.len(), "torrents": torrents });
         if all.len() > MAX_TORRENTS {
             v["left_out"] = json!(all.len() - MAX_TORRENTS);
@@ -219,9 +221,18 @@ fn one_line(s: &str) -> String {
     clip(s, 80)
 }
 
+/// A character that shows nothing or turns the text around: it can hide a link, or words only
+/// the AI reads.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 /// Text as one line of at most `max` characters, the last an ellipsis when it was cut.
 fn clip(s: &str, max: usize) -> String {
-    let clean: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let shown = s.chars().filter(|c| !invisible(*c));
+    let clean: String = shown.map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect();
     let clean = clean.trim();
     if clean.chars().count() > max {
         clean.chars().take(max - 1).collect::<String>() + "…"
@@ -234,7 +245,7 @@ fn clip(s: &str, max: usize) -> String {
 fn magnet_name(url: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
     let dn = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("dn")).map(|(_, v)| v))?;
-    Some(one_line(&decode(dn))).filter(|n| !n.is_empty())
+    Some(name_text(&decode(dn), 80)).filter(|n| !n.is_empty())
 }
 
 /// A tracker as `scheme://host[:port]`: the path and query of a private tracker hold the
@@ -380,7 +391,7 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
     let mut shown = Vec::new();
     ctx.results.clear();
     for (i, r) in list.iter().take(MAX_RESULTS).enumerate() {
-        let name = found_text(&r["fileName"]);
+        let name = name_text(r["fileName"].as_str().unwrap_or(""), MAX_FOUND_TEXT);
         let date = r["pubDate"].as_i64().filter(|d| *d > 0).and_then(crate::clock::date);
         shown.push(json!({
             "result": i + 1,
@@ -407,17 +418,61 @@ fn search(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, String> {
 
 /// Text a stranger wrote, as one short line without links.
 fn found_text(v: &Value) -> String {
-    clip(&hide_links(v.as_str().unwrap_or("")), MAX_FOUND_TEXT)
+    clip(&hide_links(v.as_str().unwrap_or(""), |w| has_link(w) || has_address(w)), MAX_FOUND_TEXT)
 }
 
-/// Text with any link in it replaced by `[link]`: a plugin could put a download link, with its
-/// key or passkey, into a name, and a tracker its announce link into a message.
-fn hide_links(text: &str) -> String {
-    let words: Vec<&str> = text
-        .split_whitespace()
-        .map(|w| if w.contains("://") || w.to_ascii_lowercase().starts_with("magnet:") { "[link]" } else { w })
-        .collect();
+/// A name a stranger wrote, without links. A bare address stays: release names often hold the
+/// site's, and in a file's path a folder name can look like one.
+fn name_text(name: &str, max: usize) -> String {
+    clip(&hide_links(name, has_link), max)
+}
+
+/// The object with its `name` made safe by `name_text`.
+fn with_safe_name(mut v: Value) -> Value {
+    if let Some(name) = v.get_mut("name") {
+        *name = json!(name_text(name.as_str().unwrap_or(""), MAX_NAME));
+    }
+    v
+}
+
+/// Text with the words that `is_link` picks replaced by `[link]`: a plugin could put a download
+/// link, with its key or passkey, into a name, and a tracker its announce link into a message.
+fn hide_links(text: &str, is_link: fn(&str) -> bool) -> String {
+    let shown: String = text.chars().filter(|c| !invisible(*c) && (!c.is_control() || c.is_whitespace())).collect();
+    let words: Vec<&str> = shown.split_whitespace().map(|w| if is_link(&plain(w)) { "[link]" } else { w }).collect();
     words.join(" ")
+}
+
+/// A word in lower case, with full-width letters and signs as the usual ones.
+fn plain(word: &str) -> String {
+    let usual = |c: char| match c {
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        c => c,
+    };
+    word.chars().map(usual).collect::<String>().to_lowercase()
+}
+
+/// Whether a word holds a link, or the part of one that can be a key.
+fn has_link(w: &str) -> bool {
+    let query = w.split_once('?').is_some_and(|(_, q)| q.contains('='));
+    let announce = w.split('/').skip(1).any(|part| part.split(|c: char| !c.is_alphanumeric()).next() == Some("announce"));
+    query || announce || ["://", "magnet:", "key=", "pass="].iter().any(|s| w.contains(s))
+}
+
+/// Whether a word holds an address without `https://`: `www.` or a host with a path.
+fn has_address(w: &str) -> bool {
+    let host_part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | ':');
+    if w.split(|c| !host_part(c)).any(|part| part.rsplit(':').next().is_some_and(|p| p.starts_with("www."))) {
+        return true;
+    }
+    let Some((before, path)) = w.trim_start_matches('/').split_once('/') else { return false };
+    let host = before.rsplit(|c| !host_part(c)).next().unwrap_or("");
+    let host = host.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()).map_or(host, |(host, _)| host);
+    let host = host.rsplit(':').next().unwrap_or("");
+    let domain = host
+        .rsplit_once('.')
+        .is_some_and(|(name, end)| !name.is_empty() && end.chars().count() > 1 && end.chars().all(char::is_alphabetic));
+    path.contains(char::is_alphanumeric) && (domain || host.parse::<std::net::Ipv4Addr>().is_ok())
 }
 
 /// Waits for search `id` to finish, or for `wait` to pass, then reads every result it found.
@@ -588,7 +643,7 @@ fn manage(name: &str, args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<Strin
                 found
                     .iter()
                     .find(|t| t["hash"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(h)))
-                    .map(|t| one_line(t["name"].as_str().unwrap_or(h)))
+                    .map(|t| name_text(t["name"].as_str().unwrap_or(h), 80))
             };
             let missing: Vec<&str> = hashes.iter().filter(|h| name_of(h).is_none()).map(|h| h.as_str()).collect();
             if !missing.is_empty() {
@@ -658,12 +713,12 @@ fn torrent_details(args: &Value, s: &Settings, ctx: &mut Ctx) -> Result<String, 
         }
         let mut v = json!({
             "hash": hash,
-            "name": t["name"],
+            "name": name_text(t["name"].as_str().unwrap_or(""), MAX_NAME),
             "state": t["state"],
             "progress": t["progress"],
             "properties": properties,
             "trackers": trackers,
-            "files": files.iter().take(MAX_FILES).map(|f| pick(f, &["name", "size", "progress"])).collect::<Vec<_>>(),
+            "files": files.iter().take(MAX_FILES).map(|f| with_safe_name(pick(f, &["name", "size", "progress"]))).collect::<Vec<_>>(),
             "files_total": files.len(),
         });
         if files.len() > MAX_FILES {
@@ -1045,6 +1100,67 @@ pub(crate) mod tests {
         }
         assert_eq!(v["trackers"][0]["num_peers"], 0);
         assert_eq!(v["properties"]["save_path"], "D:\\Downloads");
+    }
+
+    #[test]
+    fn links_in_messages_are_hidden_however_they_are_written() {
+        let text = |t: &str| super::found_text(&json!(t));
+        for link in [
+            "https://t.example/KEY",
+            "(magnet:?xt=urn:btih:KEY)",
+            "\"MAGNET:?xt=urn:btih:KEY\"",
+            "url=magnet:?xt=urn:btih:KEY",
+            "t.example/KEY",
+            "t.example:8080/KEY/announce",
+            "(see:t.example/KEY)",
+            "//t.example/KEY",
+            "10.0.0.7/KEY",
+            "трекер.рф/KEY",
+            "www.t.example/announce.php?passkey=KEY",
+            "<www.t.example>KEY",
+            "passkey=KEY",
+            "https:\u{200b}//t.example/KEY",
+            "h\u{ad}ttps:/\u{2060}/t\u{feff}.example/KEY",
+            "https:\u{1}//t.example/KEY",
+            "https\u{ff1a}\u{ff0f}\u{ff0f}t.example/KEY",
+            "mag\u{e0061}net:?xt=KEY",
+        ] {
+            let shown = text(&format!("Banned: {} today", link));
+            assert_eq!(shown, "Banned: [link] today", "{:?}", link);
+        }
+        for fine in [
+            "Torrent not registered (ratio 1.5/2.0), and/or try again: 3/5",
+            "Unregistered torrent. See the FAQ, e.g. rule 2.",
+            "Файл не найден",
+        ] {
+            assert_eq!(text(fine), fine);
+        }
+        assert_eq!(text("a\u{202e}b\u{200f}c\u{e0041}\u{2028}d\u{fe0f}"), "abc d", "nothing invisible or turned around");
+    }
+
+    #[test]
+    fn torrent_and_file_names_reach_the_ai_without_links_or_hidden_text() {
+        let (q, t, mut c) = setup(Style::V5, "mcp-names");
+        let hostile = format!("Film\u{202e} (magnet:?xt=urn:btih:KEY) https:\u{200b}//t.example/KEY x?passkey=KEY {}", "z".repeat(5000));
+        let usual = "[ www.Site.org ] - Some.Film.2026.WEB/Some.Film.2026.WEB.mkv";
+        {
+            let mut st = q.state.lock().unwrap();
+            st.torrents = vec![torrent(ALPHA, &hostile, "downloading"), torrent(&"b".repeat(40), usual, "stalledUP")];
+            let file = |name: &str| json!({"index": 0, "name": name, "size": 1, "progress": 1.0});
+            st.files.insert(ALPHA.to_string(), vec![file(&hostile), file(usual), file("docs/announcement.txt")]);
+        }
+        let list = tool_json(&mut c, "list_torrents", json!({}));
+        let details = tool_json(&mut c, "torrent_details", json!({"hash": ALPHA}));
+        for name in [&list["torrents"][0]["name"], &details["name"], &details["files"][0]["name"]] {
+            let name = name.as_str().unwrap();
+            assert!(name.starts_with("Film [link] [link] [link] zzz"), "{:?}", name);
+            assert_eq!(name.chars().count(), super::MAX_NAME);
+        }
+        assert_eq!(list["torrents"][1]["name"], usual, "a usual name stays as it is");
+        assert_eq!((&details["files"][1]["name"], &details["files"][2]["name"]), (&json!(usual), &json!("docs/announcement.txt")));
+        let (failed, text) = tool(&mut c, "recheck", json!({"hashes": [ALPHA]}));
+        assert!(!failed && text.contains("Film [link]") && !text.contains("KEY"), "{}", text);
+        assert!(!last_log(&t).contains("KEY"), "{}", last_log(&t));
     }
 
     #[test]
