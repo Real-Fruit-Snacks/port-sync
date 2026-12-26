@@ -306,6 +306,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{FakeQbit, Style};
 
     #[test]
     fn tls_errors_are_told_from_network_errors() {
@@ -318,5 +319,71 @@ mod tests {
             assert!(reason.unwrap_or_default().contains(expected.unwrap_or("")));
         }
         assert_eq!(tls_reason("handshake cut short"), Some("handshake cut short".into()));
+    }
+
+    /// Logged in to a stand-in that gives the answers put into it.
+    fn session(q: &FakeQbit) -> Session {
+        login(&q.url, "admin", "p", ANSWER_LIMIT).ok().expect("logged in")
+    }
+
+    fn answer(q: &FakeQbit, path: &str, status: u16, text: &str) {
+        q.state.lock().unwrap().answers.insert(path.into(), (status, text.into()));
+    }
+
+    #[test]
+    fn a_version_is_read_or_refused_whole() {
+        let q = FakeQbit::start("p", 6881, Style::V5);
+        let s = session(&q);
+        let path = "/api/v2/app/webapiVersion";
+        for (text, expected) in [("2.11.4\n", (2, 11, 4)), ("2.9", (2, 9, 0)), ("2.13.1", (2, 13, 1))] {
+            answer(&q, path, 200, text);
+            assert_eq!(s.webapi(), Ok(expected), "{}", text);
+        }
+        for text in ["", "2", "v2.11", "2.x.1", "2.11.4-beta", "99999999999.1", "<html>Sign in</html>"] {
+            answer(&q, path, 200, text);
+            assert_eq!(s.webapi(), Err(format!("{} answered '{}', not a version", path, text)));
+        }
+    }
+
+    #[test]
+    fn preferences_without_the_expected_fields_change_nothing() {
+        let q = FakeQbit::start("p", 6881, Style::V5);
+        let s = session(&q);
+        let path = "/api/v2/app/preferences";
+        for text in ["{}", "[]", "null", r#"{"listen_port":"6881","current_network_interface":5}"#] {
+            answer(&q, path, 200, text);
+            assert_eq!(s.listen_port(), Err(format!("{} has no listen_port", path)), "{}", text);
+            assert_eq!(s.bound_interface(), Err(format!("{} has no current_network_interface", path)), "{}", text);
+        }
+        for text in ["", "<html>", r#"{"listen_port":6881"#] {
+            answer(&q, path, 200, text);
+            assert_eq!(s.listen_port(), Err(format!("{} did not answer JSON", path)), "{}", text);
+        }
+        answer(&q, path, 500, r#"{"listen_port":6881}"#);
+        assert_eq!(s.listen_port(), Err(format!("qBittorrent answered 500 to {}", path)));
+
+        let path = "/api/v2/app/networkInterfaceList";
+        answer(&q, path, 200, "{}");
+        assert_eq!(s.interfaces().err(), Some(format!("{} did not answer a list", path)));
+        // An entry that lacks something is left out, not the whole list.
+        answer(&q, path, 200, r#"[{"name":"a"},{"name":"b","value":"1"},5,{"value":"2"}]"#);
+        let list = s.interfaces().unwrap();
+        assert_eq!(list.iter().map(|i| (&*i.name, &*i.value)).collect::<Vec<_>>(), [("b", "1")]);
+    }
+
+    #[test]
+    fn a_conflict_gives_the_reason_when_there_is_one() {
+        let q = FakeQbit::start("p", 6881, Style::V5);
+        let s = session(&q);
+        let path = "/api/v2/search/start";
+        for (text, expected) in
+            [(" Too many searches.\n", "Too many searches."), (" \n", "qBittorrent answered 409 to /api/v2/search/start")]
+        {
+            answer(&q, path, 409, text);
+            assert_eq!(s.post_form_reason(path, &[]), Err(expected.into()));
+        }
+        // Any other error could hold anything, so only its number is passed on.
+        answer(&q, path, 500, "a page");
+        assert_eq!(s.post_form_reason(path, &[]), Err(format!("qBittorrent answered 500 to {}", path)));
     }
 }

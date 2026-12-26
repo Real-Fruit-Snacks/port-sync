@@ -840,6 +840,43 @@ fn an_adapter_missing_from_qbittorrents_list_does_not_stop_the_port_sync() {
 }
 
 #[test]
+fn an_unknown_binding_does_not_stop_the_port_sync() {
+    let q = FakeQbit::start("p", 46710, Style::V5);
+    q.state.lock().unwrap().answers.insert("/api/v2/app/preferences".into(), (200, r#"{"listen_port":46710}"#.into()));
+    let t = TempDir::new("iface-unknown");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, WT0, "ProTUN");
+    assert!(s.cycle().ok());
+    assert_eq!(bound_to(&q), WT0, "left as it was");
+    let m = "binding not checked: /api/v2/app/preferences has no current_network_interface";
+    assert!(last_log(&s.settings).ends_with(m), "{}", last_log(&s.settings));
+}
+
+#[test]
+fn a_refused_change_is_a_problem() {
+    let refuse = |q: &FakeQbit| {
+        q.state.lock().unwrap().answers.insert("/api/v2/app/setPreferences".into(), (500, String::new()));
+    };
+    // The port is right and the adapter is not, then the other way round.
+    let q = FakeQbit::start("p", 46710, Style::V5);
+    let t = TempDir::new("iface-refused");
+    let mut s = on_adapter(&q, &t, "ProTUN", 46710);
+    bound(&q, WT0, "ProTUN");
+    refuse(&q);
+    let m = format!("{} (qBittorrent answered 500 to /api/v2/app/setPreferences)", IFACE_FAILED);
+    assert_eq!(s.cycle(), Outcome::Problem(m));
+    assert_eq!(s.rebound, None);
+
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("port-refused");
+    let mut s = on_adapter(&q, &t, "", 6881);
+    refuse(&q);
+    let m = "error: qBittorrent answered 500 to /api/v2/app/setPreferences";
+    assert_eq!(s.cycle(), Outcome::Problem(m.into()));
+    assert_eq!(q.state.lock().unwrap().logouts, 1, "still logs out");
+}
+
+#[test]
 fn a_picked_adapter_binds_qbittorrent_from_any_interface() {
     let q = FakeQbit::start("p", 6881, Style::V5);
     let t = TempDir::new("pick-any");
@@ -1304,6 +1341,68 @@ fn an_unencrypted_web_ui_on_another_pc_is_pointed_out() {
         assert!(p[0].contains("may be on another device"), "{}", p[0]);
         assert!(!p[0].contains("secret"), "{}", p[0]);
     }
+}
+
+#[test]
+fn every_flag_wins_over_config_json() {
+    let t = TempDir::new("cfg-flags");
+    let st = t.state().display().to_string();
+    let config = r#"{"qbitUrl": "http://127.0.0.1:1", "qbitUser": "file", "protonLogs": "C:\\file", "adapter": "file", "intervalSec": 100, "recheckSec": 200}"#;
+    std::fs::write(t.state().join("config.json"), config).unwrap();
+    let read = |s: config::Settings| (s.qbit_url, s.qbit_user, s.proton_logs, s.adapter, s.interval_sec, s.recheck_sec);
+    let from_file = config::resolve(&config::parse_args(&args(&["--state-dir", &st])).unwrap());
+    assert!(from_file.1.is_empty(), "{:?}", from_file.1);
+    assert_eq!(read(from_file.0), ("http://127.0.0.1:1".into(), "file".into(), r"C:\file".into(), "file".into(), 100, 200));
+    let mut flags = args(&["--state-dir", &st, "--qbit-url", "http://127.0.0.1:2", "--qbit-user", "flag", "--proton-logs", r"C:\flag"]);
+    flags.extend(args(&["--adapter=flag", "--interval-sec", "0", "--recheck-sec=7", "--autostart", "--quit", "--help"]));
+    let flags = config::parse_args(&flags).unwrap();
+    assert!(flags.autostart && flags.quit && flags.help && !flags.once && !flags.mcp);
+    let expected = ("http://127.0.0.1:2".into(), "flag".into(), r"C:\flag".into(), "flag".into(), 1, 7);
+    assert_eq!(read(config::resolve(&flags).0), expected);
+    for bad in ["-", "--", "/", "", "--interval-sec=-1", "--recheck-sec=1.5"] {
+        assert!(config::parse_args(&args(&[bad])).is_err(), "{:?}", bad);
+    }
+}
+
+#[test]
+fn a_config_json_that_cant_be_used_is_reported_and_ai_access_stays_off() {
+    let t = TempDir::new("cfg-unusable");
+    let s = settings(&t, "http://127.0.0.1:8080");
+    let read = || config::resolve(&config::Args { state_dir: Some(t.state().display().to_string()), ..Default::default() });
+    let defaults = config::Settings { state_dir: t.state(), ..Default::default() };
+    for (text, problem) in [
+        (r#"[{"mcp": true}]"#, "should hold one { ... } object"),
+        (r#"{"mcp": true"#, "is not valid JSON"),
+        (r#"{"mcp": true} {}"#, "is not valid JSON"),
+    ] {
+        std::fs::write(s.config_path(), text).unwrap();
+        let (read, problems) = read();
+        assert_eq!(read, defaults, "{}", text);
+        assert!(problems.len() == 1 && problems[0].contains(problem), "{:?}", problems);
+        assert!(!config::mcp_on(&s));
+    }
+    // One wrong value keeps its default and leaves the others alone.
+    let wrong = r#"{"mcp": 1, "qbitUser": 5, "adapter": null, "notifications": "no", "intervalSec": -3, "downloadFolders": ["E:\\A", 5], "recheckSec": 90}"#;
+    std::fs::write(s.config_path(), wrong).unwrap();
+    let (some, problems) = read();
+    assert_eq!(some, config::Settings { recheck_sec: 90, ..defaults.clone() });
+    assert_eq!(problems.len(), 6, "{:?}", problems);
+    // An empty file is not a mistake.
+    std::fs::write(s.config_path(), "\u{feff} \r\n").unwrap();
+    assert_eq!(read(), (defaults.clone(), vec![]));
+    config::set_key(&s, "mcp", serde_json::json!(true)).unwrap();
+    assert!(config::mcp_on(&s));
+
+    // Something that is there but can't be read is neither missing nor replaced.
+    std::fs::remove_file(s.config_path()).unwrap();
+    std::fs::create_dir(s.config_path()).unwrap();
+    let (none, problems) = read();
+    assert_eq!(none, defaults);
+    assert!(problems.len() == 1 && problems[0].contains("can't read"), "{:?}", problems);
+    assert!(config::set_key(&s, "mcp", serde_json::json!(true)).unwrap_err().contains("can't read"));
+    assert!(config::toggle_mcp(&s).is_err() && !config::mcp_on(&s));
+    assert!(config::write_default_config(&s).is_err());
+    assert!(!t.state().join("config.json.tmp").exists(), "no half-finished file is left");
 }
 
 #[test]

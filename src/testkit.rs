@@ -63,6 +63,9 @@ pub struct Fake {
     /// What a login gets instead of qBittorrent's answer: a status and header lines, as from a
     /// proxy in front of it.
     pub login_answer: Option<(u16, String)>,
+    /// Paths that answer a logged-in request with this status and text instead of the usual,
+    /// as another version or something in between might.
+    pub answers: HashMap<String, (u16, String)>,
     /// setPreferences is accepted but changes nothing.
     pub stuck: bool,
     /// Logins succeed but the session is forgotten at once, so every later call gets a 403.
@@ -178,6 +181,7 @@ impl FakeQbit {
             banned: false,
             failed: 0,
             login_answer: None,
+            answers: HashMap::new(),
             stuck: false,
             forget: false,
             interface: String::new(),
@@ -459,6 +463,10 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             }
             (_, p) if p.starts_with("/api/v2/") => (403, String::new(), "Forbidden".into()),
             _ => (404, String::new(), "Not Found".into()),
+        };
+        let (status, extra, text) = match s.answers.get(&path) {
+            Some((status, text)) if authed => (*status, String::new(), text.clone()),
+            _ => (status, extra, text),
         };
         let hold = s.hold_status && path == "/api/v2/search/status";
         drop(s);
