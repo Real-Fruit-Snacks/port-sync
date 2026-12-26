@@ -8,11 +8,10 @@ Report unintended password disclosure, unexpected connections, installer or upda
 
 ## Reporting a Vulnerability
 
-Please do **not** open a public GitHub issue for an undisclosed vulnerability.
+Keep sensitive details private. Leave identifying information, logs and attachments out of public issues and pull requests.
 
-1. Use **GitHub Private Vulnerability Reporting** under this repository's **Security** tab (`Security -> Advisories -> Report a vulnerability`).
-2. Include the affected version (`port-sync.exe --version`), Windows version, reproduction steps, and expected vs. actual behavior.
+Open the affected repository’s **Security** tab and choose [**Report a vulnerability**](https://github.com/Real-Fruit-Snacks/port-sync/security/advisories/new) if it’s available. Otherwise, [request a private contact](https://github.com/Real-Fruit-Snacks/.github/issues/new?template=contact.yml). That request is public, so leave out the details.
 
-Keep private files, Web UI passwords, cookies, personal paths and complete VPN logs out of your report.
+Once you have a private channel, include the affected version (`port-sync.exe --version`), Windows version, reproduction steps, and expected vs. actual behavior. Keep private files, Web UI passwords, cookies, personal paths and complete VPN logs out of your report.
 
-You will receive an acknowledgement within 7 days and a plain-language fix or mitigation plan once reproduced.
+Expect an acknowledgement within seven days. Once the issue is confirmed, the maintainer will explain the planned fix or mitigation.
