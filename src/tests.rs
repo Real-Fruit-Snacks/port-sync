@@ -1267,10 +1267,20 @@ fn an_unencrypted_web_ui_on_another_pc_is_pointed_out() {
         "HTTP://LOCALHOST",
         "http://[::1]:8080",
         "http://user:pw@127.0.0.1:8080/qbit",
+        "http://[::ffff:127.0.0.1]:8080",
+        "http://localhost.:8080",
         "https://nas.lan:8080",
         "https://192.168.1.5",
     ] {
         assert!(problems(url).is_empty(), "{} {:?}", url, problems(url));
+    }
+    #[cfg(windows)]
+    {
+        let own = std::env::var("COMPUTERNAME").unwrap();
+        for url in [format!("http://{}:8080", own), format!("http://{}.", own.to_lowercase())] {
+            assert!(problems(&url).is_empty(), "this PC's own name: {:?}", problems(&url));
+        }
+        assert_eq!(problems(&format!("http://{}2", own)).len(), 1);
     }
     for url in [
         "http://192.168.1.5:8080",
@@ -1278,12 +1288,15 @@ fn an_unencrypted_web_ui_on_another_pc_is_pointed_out() {
         "http://127.0.0.1.example.com:8080",
         "http://localhost@nas.lan/",
         "http://[fd00::1]:8080",
+        "http://[::ffff:192.168.1.5]:8080",
         "http://0.0.0.0:8080",
         "Http://user:secret@nas.lan:8080",
     ] {
         let p = problems(url);
         assert_eq!(p.len(), 1, "{} {:?}", url, p);
         assert!(p[0].contains("unencrypted") && p[0].contains("https"), "{}", p[0]);
+        // The address can still be one of this PC's own.
+        assert!(p[0].contains("may be on another device"), "{}", p[0]);
         assert!(!p[0].contains("secret"), "{}", p[0]);
     }
 }
