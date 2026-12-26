@@ -320,6 +320,59 @@ fn a_failed_secure_connection_is_not_reported_as_qbittorrent_being_off() {
 }
 
 #[test]
+fn an_address_that_cant_work_is_named() {
+    let t = TempDir::new("bad-address");
+    proton_log(&t, &["Port pair 40251->40251"]);
+    let mut s = Syncer::new(settings(&t, ""), false);
+    write_password(&s.settings, "p");
+    for url in ["http:/127.0.0.1:1", r"http:\\127.0.0.1:1", "http://127.1:1", "127.0.0.1:1", "ftp://127.0.0.1:1", "http://", ""] {
+        s.settings.qbit_url = url.into();
+        match s.cycle() {
+            Outcome::Problem(m) => assert!(m.starts_with("qbitUrl is not a valid address") && m.contains("http://127.0.0.1:8080"), "{}", m),
+            other => panic!("{:?}: {:?}", url, other),
+        }
+    }
+    // Written right, with nothing there: still "not running".
+    for url in ["http://127.0.0.1:1", "http://[::1]:1", "HTTP://localhost:1"] {
+        s.settings.qbit_url = url.into();
+        assert_eq!(s.cycle(), Outcome::Waiting(NOT_REACHABLE.into()), "{}", url);
+    }
+}
+
+#[test]
+fn a_login_that_another_server_answers_is_not_a_refused_one() {
+    let q = FakeQbit::start("p", 6881, Style::V5);
+    let t = TempDir::new("proxy");
+    proton_log(&t, &["Port pair 40252->40252"]);
+    let mut s = Syncer::new(settings(&t, &q.url), false);
+    write_password(&s.settings, "p");
+    let mut answer = |status: u16, headers: &str| {
+        q.state.lock().unwrap().login_answer = Some((status, headers.into()));
+        s.cycle()
+    };
+    for status in [301, 302, 303, 307, 308] {
+        for (to, shown) in [
+            ("https://nas.lan/api/v2/auth/login", "redirects to https://nas.lan. "),
+            ("https://nas.lan:8443/qbit/api/v2/auth/login", "redirects to https://nas.lan:8443/qbit. "),
+            ("https://me:SECRET@nas.lan/SECRET?key=SECRET", "redirects to https://nas.lan. "),
+            ("/login", "redirects to another address. "),
+        ] {
+            match answer(status, &format!("Location: {}\r\n", to)) {
+                Outcome::Problem(m) => assert!(m.starts_with("qbitUrl ") && m.contains(shown) && !m.contains("SECRET"), "{}", m),
+                other => panic!("{} {}: {:?}", status, to, other),
+            }
+        }
+    }
+    assert!(matches!(answer(404, ""), Outcome::Problem(m) if m.starts_with("qbitUrl answered 404")));
+    // A proxy says qBittorrent isn't running.
+    for status in [502, 503] {
+        assert_eq!(answer(status, ""), Outcome::Waiting(NOT_REACHABLE.into()));
+    }
+    q.state.lock().unwrap().login_answer = None;
+    assert!(s.cycle().ok(), "nothing to wait for");
+}
+
+#[test]
 fn a_restarted_tray_waits_out_a_refused_login() {
     let q = FakeQbit::start("p", 6881, Style::V5);
     let t = TempDir::new("refused-restart");

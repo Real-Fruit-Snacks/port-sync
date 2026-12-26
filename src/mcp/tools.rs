@@ -123,11 +123,8 @@ pub fn session(s: &Settings, ctx: &mut Ctx) -> Result<qbit::Session, String> {
         Err(qbit::LoginError::Unreachable) => {
             Err(format!("qBittorrent's Web UI did not answer at {}. Is qBittorrent running with the Web UI on?", s.qbit_url))
         }
-        Err(qbit::LoginError::Tls(reason)) => Err(format!(
-            "{}: {}. Port Sync did not send the password. Check qbitUrl and the Web UI's certificate.",
-            sync::TLS_FAILED,
-            reason
-        )),
+        Err(qbit::LoginError::Address(reason)) => Err(clip(&reason, MAX_FOUND_TEXT)),
+        Err(qbit::LoginError::Tls(reason)) => Err(format!("{}: {}. Check qbitUrl and the Web UI's certificate.", sync::TLS_FAILED, reason)),
     }
 }
 
@@ -1011,6 +1008,21 @@ pub(crate) mod tests {
         save_password(&t, "p");
         assert_eq!(tool_json(&mut c, "status", json!({}))["listen_port"], 6881);
         assert!(!t.state().join("login-refused.txt").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_https_address_makes_no_promise_about_the_password() {
+        // http sends the password before the redirect to an https address that doesn't work.
+        let (q, t, mut c) = setup(Style::V5, "mcp-redirect");
+        q.state.lock().unwrap().login_answer = Some((301, format!("Location: {}/\r\n", q.url.replace("http:", "https:"))));
+        let error = |c: &mut Ctx| tool_json(c, "status", json!({}))["qbittorrent_error"].as_str().unwrap().to_string();
+        let e = error(&mut c);
+        assert!(e.contains("redirects to https://127.0.0.1") && !e.contains("did not send"), "{}", e);
+        let cfg = json!({ "qbitUrl": q.url.replace("http:", "https:"), "mcp": true, "adapter": "ProTUN", "protonLogs": t.logs() });
+        std::fs::write(t.state().join("config.json"), cfg.to_string()).unwrap();
+        let e = error(&mut c);
+        assert!(e.contains("secure connection failed") && !e.contains("did not send"), "{}", e);
     }
 
     #[test]

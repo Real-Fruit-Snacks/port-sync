@@ -8,10 +8,12 @@ pub enum LoginError {
     Rejected,
     /// It refuses this address for now, after too many failed logins. It doesn't count these.
     Banned,
-    /// Nothing answered: qBittorrent isn't running, or the Web UI is off.
+    /// Nothing answered, or a proxy said so: qBittorrent isn't running, or the Web UI is off.
     Unreachable,
-    /// Something answered, but not with a secure connection Windows accepts, so the password
-    /// wasn't sent. The text is the reason.
+    /// qbitUrl isn't the Web UI's address. The text says why.
+    Address(String),
+    /// Something answered, but not with a secure connection Windows accepts. The text is the
+    /// reason.
     #[cfg_attr(not(windows), allow(dead_code))] // https is for Windows only
     Tls(String),
 }
@@ -114,13 +116,41 @@ fn body_text(path: &str, mut r: Response) -> Result<String, String> {
     r.body_mut().read_to_string().map_err(|e| format!("{}: {}", path, e))
 }
 
+const LOGIN: &str = "/api/v2/auth/login";
+
+/// Whether an address that failed could have worked. Browsers complete one such as
+/// `http://127.1`; ureq takes it as it is.
+fn valid_address(base: &str) -> bool {
+    let Ok(uri) = base.parse::<ureq::http::Uri>() else { return false };
+    let host = uri.host().unwrap_or("");
+    let number = host.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()));
+    let scheme = uri.scheme_str().unwrap_or("").to_ascii_lowercase();
+    ["http", "https"].contains(&scheme.as_str()) && (!number || host.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+/// Where a redirected login should have gone, without the user, or a path and query that
+/// could hold a key.
+fn redirect_target(resp: &Response) -> Option<String> {
+    let uri = resp.headers().get("location")?.to_str().ok()?.parse::<ureq::http::Uri>().ok()?;
+    let port = uri.port_u16().map(|p| format!(":{p}")).unwrap_or_default();
+    // A Web UI behind a proxy can have a path of its own.
+    let path = uri.path().strip_suffix(LOGIN).unwrap_or("");
+    Some(format!("{}://{}{}{}", uri.scheme_str()?, uri.host()?, port, path))
+}
+
 pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginError> {
     let a = agent();
-    match a.post(format!("{}/api/v2/auth/login", base)).send_form([("username", user), ("password", password)]) {
-        Ok(r) if r.status().as_u16() == 403 => Err(LoginError::Banned),
-        // Any other HTTP error (401) means it answered: a bad login.
-        Ok(r) if r.status().as_u16() >= 400 => Err(LoginError::Rejected),
-        Ok(mut r) => {
+    // A redirect isn't followed: the user name and password don't go along.
+    let request = a.post(format!("{}{}", base, LOGIN)).config().max_redirects(0).max_redirects_will_error(false).build();
+    let mut r = match request.send_form([("username", user), ("password", password)]) {
+        Ok(r) => r,
+        Err(_) if !valid_address(base) => {
+            return Err(LoginError::Address("qbitUrl is not a valid address. Write it like http://127.0.0.1:8080".into()))
+        }
+        Err(e) => return Err(tls_failure(&e).map_or(LoginError::Unreachable, LoginError::Tls)),
+    };
+    match r.status().as_u16() {
+        ..=299 => {
             let cookies = cookie_pairs(&r);
             // qBittorrent 4.x answers 200 "Ok." / 200 "Fails."; 5.x answers an empty 204.
             let body = r.body_mut().read_to_string().unwrap_or_default();
@@ -129,7 +159,14 @@ pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginErr
             }
             Ok(Session { agent: a, base: base.to_string(), cookies })
         }
-        Err(e) => Err(tls_failure(&e).map_or(LoginError::Unreachable, LoginError::Tls)),
+        300..=399 => {
+            let to = redirect_target(&r).unwrap_or_else(|| "another address".into());
+            Err(LoginError::Address(format!("qbitUrl redirects to {to}. Put the address it leads to in qbitUrl")))
+        }
+        401 => Err(LoginError::Rejected),
+        403 => Err(LoginError::Banned),
+        500.. => Err(LoginError::Unreachable),
+        status => Err(LoginError::Address(format!("qbitUrl answered {status}. Check that it is the Web UI's address"))),
     }
 }
 

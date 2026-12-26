@@ -45,6 +45,7 @@ The same check confirms that qBittorrent is still bound to the `adapter` you con
 | `no forwarded port in the Proton VPN log yet` | Check port forwarding and the log folder |
 | `qBittorrent Web UI not reachable` | Open qBittorrent and check its Web UI address |
 | `Web UI secure connection failed` | Fix the reason it gives: a certificate Windows doesn't trust, one made for another address, one that has expired, or a Web UI without HTTPS |
+| `qbitUrl is not a valid address`, `redirects to …` or `answered …` | Correct `qbitUrl`. Write it in full, such as `http://127.0.0.1:8080`, and if the Web UI redirects, use the address it leads to |
 | `Web UI login rejected` | Check `qbitUser` and the password, then click **Sync now**. The line says when the next try is, or that Port Sync [waits for you](#after-a-refused-login) |
 | `failed to set port` | Compare the port reported by qBittorrent with Proton VPN and check for other tools changing it |
 | `network interface fixed` | qBittorrent was bound to another adapter. Port Sync moved it back to `adapter` |

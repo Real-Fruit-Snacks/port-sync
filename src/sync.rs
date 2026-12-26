@@ -19,6 +19,8 @@ const BAN_RETRY: Duration = Duration::from_secs(1800);
 pub const LOGIN_REJECTED: &str = "Web UI login rejected";
 pub const BANNED: &str = "Web UI login rejected (address banned), next try within 30 min. qBittorrent blocks this PC for a while after too many failed logins. Check qbitUser and the password, then quit and reopen qBittorrent and click Sync now.";
 pub const NOT_REACHABLE: &str = "qBittorrent Web UI not reachable (not running?) - will retry";
+/// How the message starts when qbitUrl isn't the Web UI's address.
+pub const BAD_ADDRESS: &str = "qbitUrl ";
 /// How the message starts when an https Web UI can't be trusted or doesn't speak TLS.
 pub const TLS_FAILED: &str = "Web UI secure connection failed";
 pub const NO_PORT: &str = "no forwarded port in the Proton VPN log yet - waiting";
@@ -318,6 +320,11 @@ impl Syncer {
                 self.log.note(NOT_REACHABLE);
                 self.qbit_port = None;
                 return Ok(Outcome::Waiting(NOT_REACHABLE.into()));
+            }
+            Err(qbit::LoginError::Address(m)) => {
+                self.log.note(&m);
+                self.qbit_port = None;
+                return Ok(Outcome::Problem(m));
             }
             Err(qbit::LoginError::Tls(reason)) => {
                 let m = format!("{}: {}. Check qbitUrl and the Web UI's certificate - will retry", TLS_FAILED, reason);

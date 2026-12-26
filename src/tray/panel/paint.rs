@@ -495,10 +495,11 @@ fn long_adapter_names_fit_visually_and_remain_available_to_screen_readers() {
     assert!(fixed.spoken().contains("ProTUN"));
     st.outcome = Some(Outcome::Problem(sync::IFACE_FAILED.into()));
     let help = view::Summary::new(&st);
-    let [next, stopped, banned] = [&format!("{}, next try at 00:00.", sync::LOGIN_REJECTED), sync::LOGIN_REJECTED, sync::BANNED].map(|m| {
-        st.outcome = Some(Outcome::Problem(m.into()));
-        view::Summary::new(&st)
-    });
+    let [next, stopped, banned, address] =
+        [&format!("{}, next try at 00:00.", sync::LOGIN_REJECTED), sync::LOGIN_REJECTED, sync::BANNED, sync::BAD_ADDRESS].map(|m| {
+            st.outcome = Some(Outcome::Problem(m.into()));
+            view::Summary::new(&st)
+        });
     let previous = DPI.get();
     // SAFETY: the device context and fonts are created here and freed once, after the old font is
     // selected back.
@@ -513,7 +514,7 @@ fn long_adapter_names_fit_visually_and_remain_available_to_screen_readers() {
             assert!(display_hint(dc, area, &help).contains("Network interface"));
             let body = font(Face::Body, 14);
             let old = SelectObject(dc, body);
-            for s in [&normal, &fixed, &help, &next, &stopped, &banned] {
+            for s in [&normal, &fixed, &help, &next, &stopped, &banned, &address] {
                 let mut used = area;
                 let hint = w(display_hint(dc, area, s));
                 DrawTextW(dc, hint.as_ptr(), -1, &mut used, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK);

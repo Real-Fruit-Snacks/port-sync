@@ -60,6 +60,9 @@ pub struct Fake {
     pub banned: bool,
     /// Wrong logins since the last good one. The fifth gets the address banned.
     pub failed: u32,
+    /// What a login gets instead of qBittorrent's answer: a status and header lines, as from a
+    /// proxy in front of it.
+    pub login_answer: Option<(u16, String)>,
     /// setPreferences is accepted but changes nothing.
     pub stuck: bool,
     /// Logins succeed but the session is forgotten at once, so every later call gets a 403.
@@ -174,6 +177,7 @@ impl FakeQbit {
             style,
             banned: false,
             failed: 0,
+            login_answer: None,
             stuck: false,
             forget: false,
             interface: String::new(),
@@ -280,7 +284,9 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             ("POST", "/api/v2/auth/login") => {
                 s.logins += 1;
                 let f = form(&body);
-                if s.banned {
+                if let Some((status, headers)) = s.login_answer.clone() {
+                    (status, headers, String::new())
+                } else if s.banned {
                     (403, String::new(), "Your IP address has been banned after too many failed authentication attempts.".into())
                 } else if f.get("username").map(|u| u.as_str()) == Some("admin") && f.get("password") == Some(&s.password) {
                     s.failed = 0;
