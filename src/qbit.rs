@@ -71,9 +71,12 @@ pub struct Session {
     cookies: String,
 }
 
-fn agent() -> ureq::Agent {
+/// How long qBittorrent may take to answer.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+
+fn agent(limit: Duration) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
+        .timeout_global(Some(limit))
         .user_agent(concat!("port-sync/", env!("CARGO_PKG_VERSION")))
         // An error status is an answer: a refused login, or a reason in the body.
         .http_status_as_error(false)
@@ -138,8 +141,9 @@ fn redirect_target(resp: &Response) -> Option<String> {
     Some(format!("{}://{}{}{}", uri.scheme_str()?, uri.host()?, port, path))
 }
 
-pub fn login(base: &str, user: &str, password: &str) -> Result<Session, LoginError> {
-    let a = agent();
+/// Logs in. Each answer of the session may take `limit`.
+pub fn login(base: &str, user: &str, password: &str, limit: Duration) -> Result<Session, LoginError> {
+    let a = agent(limit);
     // A redirect isn't followed: the user name and password don't go along.
     let request = a.post(format!("{}{}", base, LOGIN)).config().max_redirects(0).max_redirects_will_error(false).build();
     let mut r = match request.send_form([("username", user), ("password", password)]) {
@@ -198,7 +202,7 @@ impl Session {
         serde_json::from_str(&self.get_text(path)?).map_err(|_| format!("{} did not answer JSON", path))
     }
 
-    /// Like `get_json`, giving up after `limit` instead of the usual 20 seconds.
+    /// Like `get_json`, giving up after `limit` instead of the session's own.
     pub fn get_json_within(&self, path: &str, limit: Duration) -> Result<serde_json::Value, String> {
         let request = self.get(path).config().timeout_global(Some(limit)).build();
         let text = body_text(path, answered(path, request.call())?)?;

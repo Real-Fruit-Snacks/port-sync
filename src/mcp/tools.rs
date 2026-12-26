@@ -115,7 +115,7 @@ pub fn session(s: &Settings, ctx: &mut Ctx) -> Result<qbit::Session, String> {
         return Err(refused(wait));
     }
     let password = platform::read_password(&s.pass_file())?;
-    match qbit::login(&s.qbit_url, &s.qbit_user, &password) {
+    match qbit::login(&s.qbit_url, &s.qbit_user, &password, ctx.answer_limit) {
         Ok(session) => {
             ctx.refusals.clear(s);
             Ok(session)
@@ -1442,9 +1442,11 @@ pub(crate) mod tests {
             st.search_results = vec![hit("A", &passkey_link(1), 1), hit("B", &passkey_link(2), 2)];
         }
         c.search_wait = std::time::Duration::from_secs(1);
-        let started = std::time::Instant::now();
         let v = tool_json(&mut c, "search", json!({"pattern": "x"}));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        // Asked twice a second, so more questions than this would mean a longer wait. A slow PC
+        // asks fewer.
+        let asked = q.state.lock().unwrap().search_calls.iter().filter(|(p, _)| p == "/api/v2/search/status").count();
+        assert!(asked <= 3, "asked {} times", asked);
         assert_eq!(v["timed_out"], true);
         assert_eq!(v["results"].as_array().unwrap().len(), 2);
         assert!(searched(&q, "/api/v2/search/stop").is_some() && searched(&q, "/api/v2/search/delete").is_some());
@@ -1532,14 +1534,15 @@ pub(crate) mod tests {
         let (q, _t, mut c) = setup(Style::V5, "mcp-search-slow-answer");
         {
             let mut st = q.state.lock().unwrap();
-            st.search_running = true;
-            st.status_delay = std::time::Duration::from_secs(6);
+            st.hold_status = true;
             st.search_results = vec![hit("A", &passkey_link(1), 1)];
         }
         c.search_wait = std::time::Duration::from_secs(1);
-        let started = std::time::Instant::now();
+        // Any other limit is far longer than the stand-in's patience, so only giving up at the
+        // search's own time counts as timed out, however slow this PC is: a longer wait gets
+        // the answer that the search is over.
+        c.answer_limit = std::time::Duration::from_secs(3600);
         let v = tool_json(&mut c, "search", json!({"pattern": "x"}));
-        assert!(started.elapsed() < std::time::Duration::from_secs(4), "{:?}", started.elapsed());
         assert_eq!(v["timed_out"], true);
         let st = q.state.lock().unwrap();
         let paths: Vec<&str> = st.search_calls.iter().map(|(p, _)| p.as_str()).collect();
