@@ -56,7 +56,7 @@ Get-FileHash .\port-sync-3.3.1-offline.zip -Algorithm SHA256
 .\install.ps1
 ```
 
-4. On first installation, setup generates a Web UI password. It prints the password and tries to copy it. Keep the console private. Save the same password in qBittorrent under **Tools → Options → Web UI**, then return to setup and press Enter.
+4. On first installation, setup generates a Web UI password. It prints the password and tries to copy it, without adding it to the clipboard history. Keep the console private. Save the same password in qBittorrent under **Tools → Options → Web UI**, then return to setup and press Enter. Setup then clears the password from the clipboard.
 5. Click the tray icon. Confirm the forwarded and listening ports match Proton VPN’s active port. Use **Open log** to see the most recent result.
 
 The extracted ZIP can install without downloading files. The VPN and qBittorrent remain separate prerequisites. Follow your Windows administrator’s script policy if PowerShell prevents the installer from running.
@@ -81,7 +81,6 @@ $bytes = New-Object byte[] 12
 $pw = -join ($bytes | ForEach-Object { $_.ToString('x2') })
 ConvertTo-SecureString $pw -AsPlainText -Force | ConvertFrom-SecureString | Set-Content "$dir\qbit-pass.txt"
 "Web UI password: $pw"
-try { $pw | Set-Clipboard -ErrorAction Stop } catch { "Copy the password above manually." }
 ```
 
 ```powershell

@@ -74,6 +74,26 @@ function Install-RfsPortSync {
         }
     }
 
+    # Puts a password on the clipboard, but not in its history (Win+V) or on other devices
+    function Copy-Password([string]$Text) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $data = New-Object Windows.Forms.DataObject
+        $data.SetData([Windows.Forms.DataFormats]::UnicodeText, $Text)
+        foreach ($format in 'CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard') {
+            $data.SetData($format, (New-Object IO.MemoryStream (, [BitConverter]::GetBytes([int]0))))
+        }
+        [Windows.Forms.Clipboard]::SetDataObject($data, $true)
+    }
+
+    # Clears the clipboard if the password is still on it. Returns $true if it was.
+    function Clear-CopiedPassword([string]$Text) {
+        try {
+            if ([Windows.Forms.Clipboard]::GetText() -cne $Text) { return $false }
+            [Windows.Forms.Clipboard]::Clear()
+            return $true
+        } catch { return $false }
+    }
+
     # The SHA-256 a SHA256SUMS.txt lists for a file, or '' when it lists none
     function Get-ListedHash([string]$Sums, [string]$Name) {
         $line = @(Get-Content -LiteralPath $Sums | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($Name) + '\s*$') })
@@ -216,6 +236,7 @@ foreach (`$n in '$taskName', '$legacyTask') {
         Say "copied the password file from $legacyDir"
     }
     $newPassword = $null
+    $copied = $false
     if (Test-Path -LiteralPath $passFile) {
         try {
             (Get-Content -LiteralPath $passFile -Raw).Trim() | ConvertTo-SecureString | Out-Null
@@ -235,11 +256,15 @@ foreach (`$n in '$taskName', '$legacyTask') {
         } else {
             Write-Host ''
             Write-Host "  Web UI password: $newPassword"
-            try {
-                $newPassword | Set-Clipboard -ErrorAction Stop
-                Say 'Copied the new password to the clipboard.' -Status ok
-            } catch {
-                Say 'Clipboard unavailable. Copy the new password above.' -Status '!'
+            # With -NoPrompt nothing would clear it again
+            if (-not $NoPrompt) {
+                try {
+                    Copy-Password $newPassword
+                    $copied = $true
+                    Say 'Copied the new password. Setup clears it from the clipboard when you press Enter below.' -Status ok
+                } catch {
+                    Say 'Clipboard unavailable. Copy the new password above.' -Status '!'
+                }
             }
             Write-Host ''
             Write-Host '  In qBittorrent: Tools > Options > Web UI'
@@ -254,7 +279,12 @@ foreach (`$n in '$taskName', '$legacyTask') {
     # 4. One test run, before the tray starts, so a wrong password doesn't trigger qBittorrent's ban
     $ok = $false
     if (-not $NoPrompt) {
-        [void](Read-Host 'Press Enter when qBittorrent is open with the Web UI on and Proton VPN is connected with port forwarding')
+        try {
+            [void](Read-Host 'Press Enter when qBittorrent is open with the Web UI on and Proton VPN is connected with port forwarding')
+        } finally {
+            # Also when stopped with Ctrl+C
+            if ($copied -and (Clear-CopiedPassword $newPassword)) { Say 'Cleared the password from the clipboard.' }
+        }
         $ok = ((Invoke-PortSync $target @('--once')) -eq 0)
         if ($ok) { Say 'qBittorrent has the forwarded port.' -Status ok }
         else     { Say 'The first sync did not finish. Check the message above before trying again.' -Status '!' }
