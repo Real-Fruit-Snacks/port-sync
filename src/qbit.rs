@@ -242,13 +242,15 @@ impl Session {
     }
 
     /// The Web API version as (major, minor, patch); a version without a patch number is .0.
+    /// qBittorrent has no fourth number so far. One would be a step within the same patch, so
+    /// it is left out, but it has to be a number as well.
     pub fn webapi(&self) -> Result<(u32, u32, u32), String> {
         let path = "/api/v2/app/webapiVersion";
         let text = self.get_text(path)?;
-        let mut parts = text.trim().split('.').map(|p| p.parse::<u32>());
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(Ok(major)), Some(Ok(minor)), None) => Ok((major, minor, 0)),
-            (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => Ok((major, minor, patch)),
+        let parts: Result<Vec<u32>, _> = text.trim().split('.').map(str::parse).collect();
+        match parts.as_deref() {
+            Ok([major, minor]) => Ok((*major, *minor, 0)),
+            Ok([major, minor, patch, ..]) => Ok((*major, *minor, *patch)),
             _ => Err(format!("{} answered '{}', not a version", path, text.trim())),
         }
     }
@@ -335,11 +337,12 @@ mod tests {
         let q = FakeQbit::start("p", 6881, Style::V5);
         let s = session(&q);
         let path = "/api/v2/app/webapiVersion";
-        for (text, expected) in [("2.11.4\n", (2, 11, 4)), ("2.9", (2, 9, 0)), ("2.13.1", (2, 13, 1))] {
+        let versions = [("2.11.4\n", (2, 11, 4)), ("2.9", (2, 9, 0)), ("2.13.1", (2, 13, 1)), ("2.11.4.5", (2, 11, 4))];
+        for (text, expected) in versions {
             answer(&q, path, 200, text);
             assert_eq!(s.webapi(), Ok(expected), "{}", text);
         }
-        for text in ["", "2", "v2.11", "2.x.1", "2.11.4-beta", "99999999999.1", "<html>Sign in</html>"] {
+        for text in ["", "2", "v2.11", "2.x.1", "2.11.4-beta", "2.11.4.beta", "2.11.4.", "99999999999.1", "<html>Sign in</html>"] {
             answer(&q, path, 200, text);
             assert_eq!(s.webapi(), Err(format!("{} answered '{}', not a version", path, text)));
         }
