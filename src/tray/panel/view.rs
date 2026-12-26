@@ -50,6 +50,9 @@ impl Summary {
                 };
                 ("Login rejected", hint)
             }
+            Some(Outcome::Problem(m)) if m.starts_with(sync::BAD_ADDRESS) => {
+                ("Check the address", "Correct qbitUrl under Edit settings. The log gives the reason.".into())
+            }
             Some(Outcome::Problem(m)) if m.starts_with(sync::TLS_FAILED) => {
                 ("HTTPS problem", "Check the Web UI address and its certificate. The log gives the reason.".into())
             }
@@ -155,6 +158,9 @@ mod tests {
         let view = sample(Outcome::Problem(format!("{}: untrusted", sync::TLS_FAILED)));
         assert_eq!((view.state, view.title), (Look::Problem, "HTTPS problem"));
         assert!(view.hint.contains("certificate"), "{}", view.hint);
+        let view = sample(Outcome::Problem("qbitUrl is not a valid address. Write it".into()));
+        assert_eq!((view.state, view.title), (Look::Problem, "Check the address"));
+        assert!(view.hint.contains("qbitUrl"), "{}", view.hint);
     }
     #[test]
     fn an_adapter_fix_is_named() {
