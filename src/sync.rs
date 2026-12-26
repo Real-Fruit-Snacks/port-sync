@@ -20,6 +20,7 @@ pub const LOGIN_REJECTED: &str = "Web UI login rejected";
 pub const BANNED: &str = "Web UI login rejected (address banned), next try within 30 min. qBittorrent blocks this PC for a while after too many failed logins. Check qbitUser and the password, then quit and reopen qBittorrent and click Sync now.";
 pub const NOT_REACHABLE: &str = "qBittorrent Web UI not reachable (not running?) - will retry";
 /// How the message starts when qbitUrl isn't the Web UI's address.
+#[cfg_attr(not(windows), allow(dead_code))] // the status window
 pub const BAD_ADDRESS: &str = "qbitUrl ";
 /// How the message starts when an https Web UI can't be trusted or doesn't speak TLS.
 pub const TLS_FAILED: &str = "Web UI secure connection failed";
