@@ -866,14 +866,20 @@ fn a_refused_change_is_a_problem() {
     let m = format!("{} (qBittorrent answered 500 to /api/v2/app/setPreferences)", IFACE_FAILED);
     assert_eq!(s.cycle(), Outcome::Problem(m));
     assert_eq!(s.rebound, None);
+    assert_eq!(bound_to(&q), WT0, "the binding stays");
+    assert_eq!(q.state.lock().unwrap().listen_port, 46710, "the port stays");
 
     let q = FakeQbit::start("p", 6881, Style::V5);
     let t = TempDir::new("port-refused");
     let mut s = on_adapter(&q, &t, "", 6881);
+    bound(&q, PROTUN, "ProTUN");
     refuse(&q);
     let m = "error: qBittorrent answered 500 to /api/v2/app/setPreferences";
     assert_eq!(s.cycle(), Outcome::Problem(m.into()));
-    assert_eq!(q.state.lock().unwrap().logouts, 1, "still logs out");
+    assert_eq!(bound_to(&q), PROTUN, "the binding stays");
+    let state = q.state.lock().unwrap();
+    assert_eq!((state.listen_port, state.random_port, state.upnp), (6881, true, true), "the port stays");
+    assert_eq!(state.logouts, 1, "still logs out");
 }
 
 #[test]
