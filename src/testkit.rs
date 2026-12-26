@@ -64,7 +64,7 @@ pub struct Fake {
     /// proxy in front of it.
     pub login_answer: Option<(u16, String)>,
     /// Paths that answer a logged-in request with this status and text instead of the usual,
-    /// as another version or something in between might.
+    /// as another version or something in between might. An error here changes no settings.
     pub answers: HashMap<String, (u16, String)>,
     /// setPreferences is accepted but changes nothing.
     pub stuck: bool,
@@ -438,7 +438,8 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             }
             ("POST", "/api/v2/app/setPreferences") if authed => {
                 let f = form(&body);
-                if !s.stuck {
+                let refused = s.answers.get(&path).is_some_and(|(status, _)| *status >= 400);
+                if !s.stuck && !refused {
                     if let Some(v) = f.get("json").and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok()) {
                         if let Some(p) = v.get("listen_port").and_then(|p| p.as_i64()) {
                             s.listen_port = p;
