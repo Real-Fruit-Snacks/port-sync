@@ -224,7 +224,7 @@ directory = "offline/cargo/vendor"
         [ordered]@{ Name = 'Windows PowerShell'; Version = '5.1'; Minimum = '5.1'; Usable = '5.1'
                     For = 'the lint and the tests, which CI runs in both PowerShells'; Url = ''; Note = 'Built into Windows 10 and 11' }
         [ordered]@{ Name = 'PowerShell 7'; Version = $PwshVersion; Minimum = $pwshMinimum; Usable = "$pwshMinimum or later"
-                    For = 'the tests in PowerShell 7'; Url = "https://github.com/PowerShell/PowerShell/releases/download/v$PwshVersion/PowerShell-$PwshVersion-win-x64.msi"; Note = '' }
+                    For = 'the tests in PowerShell 7'; Url = "https://github.com/PowerShell/PowerShell/releases/download/v$PwshVersion/PowerShell-$PwshVersion-win-x64.zip"; Note = '' }
         [ordered]@{ Name = 'Python'; Version = $pins.Python; Minimum = $pySeries; Usable = "any $pySeries.x"
                     For = 'rebuilding the desktop fonts (docs\art\build-fonts.py)'; Url = "https://www.python.org/ftp/python/$($pins.Python)/python-$($pins.Python)-amd64.exe"; Note = '' }
         [ordered]@{ Name = 'Git'; Version = $gitVersion; Minimum = ''; Usable = 'any'
