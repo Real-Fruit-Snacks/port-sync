@@ -48,6 +48,7 @@ const ID_MCP: usize = 32;
 #[derive(Default)]
 struct Control {
     wake: bool,
+    /// "Sync now" was clicked.
     force: bool,
     quit: bool,
     /// An adapter picked in the status window, already saved to config.json.
@@ -93,7 +94,7 @@ fn worker(shared: Arc<Shared>, args: Args) {
     }
     sync::move_legacy_state(&s.settings, &mut s.log);
     s.log.line(&format!("port-sync {} watching {}", crate::VERSION, s.settings.proton_logs.display()));
-    s.resume_refused_login();
+    s.started(!args.autostart);
     let mut stamp = config::modified(&s.settings.config_path());
     loop {
         // Taken before the reload: the picker saves config.json first, so a pick taken here is
@@ -117,7 +118,7 @@ fn worker(shared: Arc<Shared>, args: Args) {
             }
         }
         if force {
-            s.force_check();
+            s.sync_now();
         }
         if let Some(name) = picked {
             s.picked(&name);
@@ -451,7 +452,7 @@ fn pick_adapter(hwnd: HWND, name: &str) {
     if saved(hwnd, &st, "the adapter", config::set_key(&st.settings, "adapter", serde_json::json!(name))) {
         with_tray(|t| {
             t.shared.control.lock().unwrap().picked = Some(name.to_string());
-            wake(&t.shared, true);
+            wake(&t.shared, false);
         });
     }
 }
@@ -722,6 +723,7 @@ pub fn run(args: &Args) -> i32 {
 mod tests {
     use super::*;
     use crate::sync::Rebound;
+    use crate::testkit::{FakeQbit, Style, TempDir};
 
     fn from_wt0() -> Option<Rebound> {
         Some(Rebound { from: "wt0".into(), to: "ProTUN".into() })
@@ -750,6 +752,61 @@ mod tests {
             assert_eq!(change_notice(&Some(quiet), &None), None);
         }
         assert_eq!(change_notice(&None, &None), None);
+    }
+
+    /// The worker on the stand-in, with `user` in config.json. The address and folders are
+    /// options, so no reading of config.json can send it anywhere else.
+    fn work(q: &FakeQbit, t: &TempDir, user: &str, autostart: bool) -> (Arc<Shared>, config::Settings, std::thread::JoinHandle<()>) {
+        std::fs::write(t.logs().join("client-logs.txt"), "Port pair 46710->46710\r\n").unwrap();
+        std::fs::write(t.state().join("qbit-pass.txt"), crate::platform::encode_password("p")).unwrap();
+        let args = Args {
+            state_dir: Some(t.state().display().to_string()),
+            qbit_url: Some(q.url.clone()),
+            proton_logs: Some(t.logs().display().to_string()),
+            adapter: Some(String::new()),
+            interval_sec: Some(1),
+            autostart,
+            ..Default::default()
+        };
+        let (settings, _) = config::resolve(&args);
+        config::set_key(&settings, "qbitUser", serde_json::json!(user)).unwrap();
+        let status = Status { checked: String::new(), outcome: None, proton: None, qbit: None, rebound: None, settings: settings.clone() };
+        let shared = Arc::new(Shared { control: Default::default(), cv: Condvar::new(), status: Mutex::new(status) });
+        let s = Arc::clone(&shared);
+        (shared, settings, std::thread::spawn(move || worker(s, args)))
+    }
+
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "waited too long for {}", what);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn quit(shared: &Shared, worker: std::thread::JoinHandle<()>) {
+        shared.control.lock().unwrap().quit = true;
+        shared.cv.notify_all();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_login_is_tried_again_on_sync_now_a_start_by_hand_and_a_new_user_name() {
+        let q = FakeQbit::start("p", 6881, Style::V5);
+        let t = TempDir::new("tray-refused");
+        let logins = || q.state.lock().unwrap().logins;
+        let (shared, _, thread) = work(&q, &t, "wrong", true);
+        until("the first login", || logins() == 1);
+        wake(&shared, true);
+        until("Sync now", || logins() == 2);
+        quit(&shared, thread);
+
+        let (shared, settings, thread) = work(&q, &t, "wrong", false);
+        until("a start by hand", || logins() == 3);
+        config::set_key(&settings, "qbitUser", serde_json::json!("admin")).unwrap();
+        until("the corrected user name", || shared.status.lock().unwrap().outcome.as_ref().is_some_and(Outcome::ok));
+        quit(&shared, thread);
+        assert_eq!(logins(), 4);
     }
 
     #[test]

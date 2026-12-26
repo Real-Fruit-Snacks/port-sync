@@ -16,7 +16,7 @@ Click the tray icon or launch Port Sync again to see the two ports. A dash means
 | Arrow and pause bars | Waiting for the adapter, a forwarded port or the Web UI | Check the message in the window |
 | Exclamation mark | A setting or request needs attention | Open the log for the full message |
 
-**Sync now** checks the current port without waiting for the next scheduled check. A rejected login still has a retry delay. **Copy port** becomes available when Proton VPN has a forwarded port. **Open Web UI** launches the configured address in your browser. **Edit settings** and **Open log** use Notepad.
+**Sync now** checks the current port without waiting for the next scheduled check. It also tries a [refused login](#after-a-refused-login) again at once. **Copy port** becomes available when Proton VPN has a forwarded port. **Open Web UI** launches the configured address in your browser. **Edit settings** and **Open log** use Notepad.
 
 **VPN adapter** shows the adapter Port Sync waits for and keeps qBittorrent on. Click it, or press Enter on it, to pick from the connected adapters. A pick is saved to `config.json` and checked straight away, and qBittorrent is bound to the new adapter even if it was set to **Any interface**. If qBittorrent is closed or does not take the adapter, Port Sync tries again at each check until it does. **No adapter** turns off both the wait and the binding check. When the tray was started with `--adapter`, that option still applies and the log says so.
 
@@ -45,7 +45,7 @@ The same check confirms that qBittorrent is still bound to the `adapter` you con
 | `no forwarded port in the Proton VPN log yet` | Check port forwarding and the log folder |
 | `qBittorrent Web UI not reachable` | Open qBittorrent and check its Web UI address |
 | `Web UI secure connection failed` | Fix the reason it gives: a certificate Windows doesn't trust, one made for another address, one that has expired, or a Web UI without HTTPS |
-| `Web UI login rejected` | Check the username and password. Port Sync waits for the saved password file to change or 30 minutes to pass |
+| `Web UI login rejected` | Check `qbitUser` and the password, then click **Sync now**. The line says when the next try is, or that Port Sync [waits for you](#after-a-refused-login) |
 | `failed to set port` | Compare the port reported by qBittorrent with Proton VPN and check for other tools changing it |
 | `network interface fixed` | qBittorrent was bound to another adapter. Port Sync moved it back to `adapter` |
 | `failed to set network interface` | In qBittorrent, choose the VPN adapter under **Tools → Options → Advanced → Network interface** |
@@ -54,6 +54,17 @@ The same check confirms that qBittorrent is still bound to the `adapter` you con
 | `AI access turned on` or `off` | The switch in the status window or the tray menu changed |
 
 Repeated waiting messages are suppressed. The app rotates the log to `sync.log.1` once the active file exceeds 1 MB. Remove usernames, paths and network details before sharing an excerpt.
+
+### After a refused login
+
+qBittorrent bans an address after five failed logins unless you changed that number, and only a good login, a restart of qBittorrent or the end of the ban clears its count. So Port Sync tries a refused login again by itself after 2 minutes and once more after another 10, then waits for you. AI apps follow the same wait, so together they stay below the limit.
+
+These try the login at once:
+
+- **Sync now**, starting Port Sync yourself, or `--once`
+- a new `qbitUrl`, `qbitUser` or password file
+
+If you only changed the password in qBittorrent, click **Sync now**. If the address is banned already, quit and reopen qBittorrent to end the ban, then click **Sync now**. Port Sync also checks every 30 minutes whether the ban is over.
 
 ## Commands
 
@@ -103,7 +114,7 @@ For Claude Desktop, open **Settings → Developer → Edit Config** and add this
 | `add_torrent` | Adds a magnet, http or https link, or a search result by its number, to qBittorrent's default folder or to a `folder` you allow |
 | `pause`, `resume`, `recheck`, `reannounce` | Act on torrents by hash, or on all of them |
 
-No tool removes torrents, deletes files or changes settings. Each change is logged to `sync.log` on a line that starts with `mcp:`, such as `mcp: paused Big Buck Bunny`. An added link is logged by its name or its host, never in full, because a link can hold a tracker passkey. For the same reason, `torrent_details` shows each tracker's address without its path, and cuts tracker messages and comments to one line without links. Once qBittorrent refuses the saved password, AI apps stop logging in until the password file changes or 30 minutes pass, so they don't add to the failed logins that get an address banned.
+No tool removes torrents, deletes files or changes settings. Each change is logged to `sync.log` on a line that starts with `mcp:`, such as `mcp: paused Big Buck Bunny`. An added link is logged by its name or its host, never in full, because a link can hold a tracker passkey. For the same reason, `torrent_details` shows each tracker's address without its path, and cuts tracker messages and comments to one line without links. Once qBittorrent refuses the login, AI apps [wait like the tray does](#after-a-refused-login), so they don't add to the failed logins that get an address banned.
 
 The AI can save a download into qBittorrent's default folder, into a folder listed in `downloadFolders` in `config.json`, or into a folder inside one of those, which qBittorrent makes when needed. Any other folder is refused, so text in a torrent's name can't steer a download somewhere harmful, such as the Startup folder. Windows' system and app folders, such as `C:\Windows`, Program Files and AppData, are refused even inside an allowed folder. To let it use folders on another drive, add them:
 

@@ -39,8 +39,16 @@ impl Summary {
                 ("Waiting for a port", "Check port forwarding in Proton VPN and connect to a P2P server.".into())
             }
             Some(Outcome::Waiting(_)) => ("Waiting for VPN", "Connect Proton VPN. Port Sync will check again automatically.".into()),
-            Some(Outcome::Problem(m)) if m == sync::LOGIN_REJECTED => {
-                ("Login rejected", "Check the Web UI login. Port Sync waits up to 30 minutes before retrying.".into())
+            Some(Outcome::Problem(m)) if m == sync::BANNED => {
+                ("Address banned", "Too many failed logins. Reopen qBittorrent, then click Sync now.".into())
+            }
+            Some(Outcome::Problem(m)) if m.starts_with(sync::LOGIN_REJECTED) => {
+                let next = m.split_once(", next try at ").and_then(|(_, rest)| rest.get(..5));
+                let hint = match next {
+                    Some(at) => format!("Check the user name and password. Next try at {at}, or click Sync now."),
+                    None => "Check the user name and password, then click Sync now to try again.".into(),
+                };
+                ("Login rejected", hint)
             }
             Some(Outcome::Problem(m)) if m.starts_with(sync::TLS_FAILED) => {
                 ("HTTPS problem", "Check the Web UI address and its certificate. The log gives the reason.".into())
@@ -131,6 +139,16 @@ mod tests {
         let fresh = sample(Outcome::Updated { from: 46000, to: 46001 });
         assert_eq!(fresh.caption, "Listening port");
         assert!(fresh.spoken().contains("46000"));
+    }
+    #[test]
+    fn a_refused_login_says_what_it_waits_for_and_what_to_do() {
+        let next = sample(Outcome::Problem(format!("{} (wrong), next try at 14:32. Check it.", sync::LOGIN_REJECTED)));
+        assert_eq!((next.state, next.title), (Look::Problem, "Login rejected"));
+        assert!(next.hint.contains("14:32") && next.hint.contains("Sync now"), "{}", next.hint);
+        let stopped = sample(Outcome::Problem(format!("{} (wrong), waiting for Sync now. Check it.", sync::LOGIN_REJECTED)));
+        assert!(stopped.hint.contains("password, then click Sync now"), "{}", stopped.hint);
+        let banned = sample(Outcome::Problem(sync::BANNED.into()));
+        assert!(banned.title.contains("banned") && banned.hint.contains("Reopen qBittorrent"), "{}", banned.hint);
     }
     #[test]
     fn an_https_problem_is_named() {

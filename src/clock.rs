@@ -52,6 +52,13 @@ pub fn stamp() -> String {
     format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}")
 }
 
+/// The `HH:mm` by which `t` has come: any seconds round up.
+pub fn minute(t: SystemTime) -> String {
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let [.., h, min, _] = local(secs + 59).unwrap_or_default();
+    format!("{h:02}:{min:02}")
+}
+
 /// `HH:mm:ss`, now.
 #[cfg_attr(not(windows), allow(dead_code))] // the status window
 pub fn time() -> String {
@@ -84,5 +91,13 @@ mod tests {
         let shape = |s: String| s.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>();
         assert_eq!(shape(stamp()), "0000-00-00 00:00:00");
         assert_eq!(shape(time()), "00:00:00");
+        assert_eq!(shape(minute(SystemTime::now())), "00:00");
+    }
+
+    #[test]
+    fn a_minute_is_never_too_early() {
+        // Every time zone is a whole number of minutes from UTC, so the minutes tell.
+        let at = |secs| minute(UNIX_EPOCH + std::time::Duration::from_secs(secs))[3..].parse::<u64>().unwrap() % 15;
+        assert_eq!([at(1_766_664_000), at(1_766_664_001), at(1_766_664_059), at(1_766_664_060)], [0, 1, 1, 1]);
     }
 }

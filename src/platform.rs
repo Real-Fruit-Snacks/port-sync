@@ -115,6 +115,19 @@ pub fn encode_password(plain: &str) -> String {
     plain.to_string()
 }
 
+/// How long this PC has been running. Fast startup doesn't start it from zero.
+#[cfg(windows)]
+pub fn uptime() -> std::time::Duration {
+    // SAFETY: takes nothing and can't fail.
+    std::time::Duration::from_millis(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })
+}
+
+/// Only the tray asks, and that is for Windows only.
+#[cfg(not(windows))]
+pub fn uptime() -> std::time::Duration {
+    std::time::Duration::MAX
+}
+
 /// A network adapter by its Windows name (as `Get-NetAdapter -Name` shows it), and whether it
 /// is up.
 #[derive(Clone, Debug, PartialEq)]

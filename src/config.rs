@@ -186,17 +186,19 @@ fn apply_key(s: &mut Settings, key: &str, v: &Value) -> Result<(), String> {
 
 /// Plain http to anything but this PC, where the login can be read on the way.
 fn sends_password_unencrypted(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else { return false };
-    if !scheme.eq_ignore_ascii_case("http") {
-        return false;
-    }
+    url.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http")) && !on_this_pc(url)
+}
+
+/// Whether an address is this PC's own: localhost or a loopback address.
+pub fn on_this_pc(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else { return false };
     let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     let host = match host.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => host.split(':').next().unwrap_or(""),
     };
-    !host.eq_ignore_ascii_case("localhost") && !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Settings from config.json (if there is one) and the command line. Problems with

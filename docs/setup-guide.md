@@ -120,7 +120,7 @@ Use the normal Connection and Speed settings for your network. Keep the listenin
 | Waiting for a port | Confirm Proton shows a port on the P2P connection. Check `protonLogs` if it does |
 | Web UI offline | Start qBittorrent and confirm the local address, port and Web UI setting |
 | HTTPS problem | Check that `qbitUrl` matches the name on the Web UI's certificate and that Windows trusts it. `sync.log` gives the reason |
-| Login rejected | Verify the username and password. Repeated logins pause for up to 30 minutes |
+| Login rejected | Verify the username and password, then click **Sync now**. Port Sync tries again by itself only twice, so that qBittorrent doesn't ban your PC |
 | Connection changed after switching protocols | Recheck both the qBittorrent interface and the Port Sync adapter name |
 | Ports match but transfers are stalled | Check network routing, the VPN, qBittorrent and peer availability separately |
 
