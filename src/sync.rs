@@ -307,7 +307,7 @@ impl Syncer {
                 return Ok(Outcome::Problem(m));
             }
         };
-        let session = match qbit::login(&self.settings.qbit_url, &self.settings.qbit_user, &password) {
+        let session = match qbit::login(&self.settings.qbit_url, &self.settings.qbit_user, &password, qbit::ANSWER_LIMIT) {
             Ok(s) => s,
             Err(e @ (qbit::LoginError::Rejected | qbit::LoginError::Banned)) => {
                 self.try_login = false;

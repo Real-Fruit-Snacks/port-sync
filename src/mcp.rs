@@ -51,6 +51,8 @@ pub struct Ctx {
     pub results_from: String,
     /// How long a search may run before it is stopped.
     pub search_wait: std::time::Duration,
+    /// How long qBittorrent may take to answer anything else.
+    pub answer_limit: std::time::Duration,
     pub refusals: crate::sync::Refusals,
 }
 
@@ -69,6 +71,7 @@ impl Ctx {
             results: Vec::new(),
             results_from: String::new(),
             search_wait: std::time::Duration::from_secs(30),
+            answer_limit: crate::qbit::ANSWER_LIMIT,
             refusals: Default::default(),
         }
     }

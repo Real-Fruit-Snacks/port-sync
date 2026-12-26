@@ -104,8 +104,8 @@ pub struct Fake {
     pub fail_delete: u32,
     /// search/results answers 500.
     pub fail_results: bool,
-    /// search/status answers after this long.
-    pub status_delay: Duration,
+    /// search/status doesn't answer while the client waits for it.
+    pub hold_status: bool,
     /// Searches started and not yet deleted.
     pub search_jobs: Vec<i64>,
     pub next_search_id: i64,
@@ -211,7 +211,7 @@ impl FakeQbit {
             fail_stop: false,
             fail_delete: 0,
             fail_results: false,
-            status_delay: Duration::ZERO,
+            hold_status: false,
             search_jobs: Vec::new(),
             next_search_id: 1,
             search_calls: Vec::new(),
@@ -460,9 +460,17 @@ fn handle(conn: std::net::TcpStream, st: &Mutex<Fake>) -> std::io::Result<()> {
             (_, p) if p.starts_with("/api/v2/") => (403, String::new(), "Forbidden".into()),
             _ => (404, String::new(), "Not Found".into()),
         };
-        let delay = if path == "/api/v2/search/status" { s.status_delay } else { Duration::ZERO };
+        let hold = s.hold_status && path == "/api/v2/search/status";
         drop(s);
-        std::thread::sleep(delay);
+        if hold {
+            // Until the client hangs up. One that doesn't gets its answer after a minute, so a
+            // test of its patience fails instead of hanging.
+            r.get_ref().set_read_timeout(Some(Duration::from_secs(60)))?;
+            let waited_out = |e: std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+            if !r.read(&mut [0]).is_err_and(waited_out) {
+                return Ok(());
+            }
+        }
         let reason = match status {
             200 => "OK",
             204 => "No Content",
