@@ -488,15 +488,20 @@ fn a_login_that_stays_wrong_doesnt_get_this_pc_banned() {
         proton_log(&t, &["Port pair 40264->40264"]);
         let set = settings(&t, &q.url);
         write_password(&set, "wrong");
-        let mut s = Syncer::new(set.clone(), false);
-        s.started(false);
+        // The PC runs all the time, however short this one has been on.
+        let start = || {
+            let mut s = Syncer::new(set.clone(), false);
+            s.uptime = || 72 * 60 * MINUTE;
+            s.started(false);
+            s
+        };
+        let mut s = start();
         for hour in 1..=48 {
             refused(s.cycle());
             refused(s.cycle());
             refused_ago(&set, 61 * MINUTE);
             if hour % 5 == 0 {
-                s = Syncer::new(set.clone(), false);
-                s.started(false);
+                s = start();
             }
         }
         {

@@ -182,6 +182,8 @@ pub struct Syncer {
     pub rebound: Option<Rebound>,
     /// Is the named adapter up? The tests stand in for Windows here.
     pub adapter_up: fn(&str) -> bool,
+    /// How long this PC has been running. The tests stand in for it too.
+    pub uptime: fn() -> Duration,
     /// The adapter just picked in the status window: bind qBittorrent to it even from "Any
     /// interface", which is otherwise left alone. Kept until qBittorrent is on it, so a failed
     /// check tries again; dropped when the adapter in use is no longer the one picked.
@@ -205,6 +207,7 @@ impl Syncer {
             qbit_port: None,
             rebound: None,
             adapter_up: platform::adapter_up,
+            uptime: platform::uptime,
             pick: None,
             iface_note: String::new(),
         }
@@ -247,7 +250,7 @@ impl Syncer {
         let refused = crate::config::modified(&refused_file(&self.settings)).and_then(|t| t.elapsed().ok());
         if by_hand {
             self.try_login = true;
-        } else if refused.is_some_and(|age| age > platform::uptime()) && crate::config::on_this_pc(&self.settings.qbit_url) {
+        } else if refused.is_some_and(|age| age > (self.uptime)()) && crate::config::on_this_pc(&self.settings.qbit_url) {
             self.refusals.clear(&self.settings);
         }
     }
