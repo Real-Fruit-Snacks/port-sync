@@ -29,6 +29,6 @@ body:
     id: env
     attributes:
       label: Windows and app versions
-      placeholder: "Windows 11, Port Sync 3.3.1, Proton VPN and qBittorrent versions"
+      placeholder: "Windows 11, Port Sync 3.4.0, Proton VPN and qBittorrent versions"
     validations:
       required: true
