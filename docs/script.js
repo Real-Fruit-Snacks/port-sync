@@ -55,7 +55,9 @@ themeButton.addEventListener('click', () => {
 const loadLightSky = () => { $('.sky .only-light').loading = 'eager'; };
 themeButton.addEventListener('pointerenter', loadLightSky, { once: true });
 themeButton.addEventListener('focus', loadLightSky, { once: true });
-window.addEventListener('storage', loadLightSky, { once: true });
+window.addEventListener('storage', e => {
+  if (['rfs-theme', 'color-scheme'].includes(e.key) && e.newValue === 'light') loadLightSky();
+});
 window.addEventListener('storage', e => {
   if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)) {
     desiredTheme = e.newValue;
