@@ -20,7 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 ### Changed
 
 - The program is about a quarter smaller. The status window's landscapes are now stored as high-quality JPEGs.
-- Tracker messages and torrent comments reach an AI app as one line of at most 200 characters, with links replaced by `[link]`. The tools that return text written by strangers say so.
+- Tracker messages and torrent comments reach an AI app as one line of at most 200 characters, with links replaced by `[link]`, written with or without `https://`. Links and invisible characters are taken out of the names of torrents and files too. The tools that return text written by strangers say so.
 
 ## [3.3.1] - 2026-12-20
 
