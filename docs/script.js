@@ -51,6 +51,10 @@ themeButton.addEventListener('click', () => {
   } catch {}
   renderTheme();
 });
+// The light sky waits until someone reaches for the button, so most visits never download it.
+for (const type of ['pointerenter', 'focus']) {
+  themeButton.addEventListener(type, () => { $('.sky .only-light').loading = 'eager'; }, { once: true });
+}
 window.addEventListener('storage', e => {
   if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)) {
     desiredTheme = e.newValue;
