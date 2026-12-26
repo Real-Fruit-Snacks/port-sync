@@ -189,7 +189,7 @@ fn sends_password_unencrypted(url: &str) -> bool {
     url.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http")) && !on_this_pc(url)
 }
 
-/// Whether an address is this PC's own: localhost or a loopback address.
+/// Whether an address is this PC for sure: localhost, a loopback address or the PC's name.
 pub fn on_this_pc(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else { return false };
     let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
@@ -198,7 +198,11 @@ pub fn on_this_pc(url: &str) -> bool {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => host.split(':').next().unwrap_or(""),
     };
-    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    let name = host.trim_end_matches('.');
+    let own = std::env::var("COMPUTERNAME").is_ok_and(|own| !own.is_empty() && own.eq_ignore_ascii_case(name));
+    // to_canonical turns ::ffff:127.0.0.1 into 127.0.0.1.
+    let loopback = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback());
+    own || loopback || name.eq_ignore_ascii_case("localhost")
 }
 
 /// Settings from config.json (if there is one) and the command line. Problems with
@@ -259,7 +263,7 @@ pub fn resolve(args: &Args) -> (Settings, Vec<String>) {
     s.qbit_url = s.qbit_url.trim().trim_end_matches('/').to_string();
     if sends_password_unencrypted(&s.qbit_url) {
         problems.push(
-            "qbitUrl is a plain http address on another device, so the Web UI password crosses the network unencrypted. Turn on HTTPS in qBittorrent's Web UI settings and use an https address.".into(),
+            "qbitUrl is a plain http address that may be on another device. If it is, the Web UI password crosses the network unencrypted: turn on HTTPS in qBittorrent's Web UI settings and use an https address.".into(),
         );
     }
     s.interval_sec = s.interval_sec.max(1);
